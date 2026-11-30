@@ -15,11 +15,11 @@ use gstreamer::prelude::ElementExtManual;
 use crate::{
     gui::{
         button,
-        common::{Message, Step},
+        common::{EditDirection, Message, Step},
         grid,
         icon::Icon,
         style,
-        widget::{Column, Container, DropDown, Element, Row, Stack, text},
+        widget::{Column, Container, DropDown, Element, Row, Stack, checkbox, text},
     },
     lang,
     media::{AnimatedImage, Media},
@@ -27,7 +27,7 @@ use crate::{
     prelude::{timestamp_hhmmss, timestamp_mmss},
     resource::{
         config::{self, Playback, Shader},
-        playlist::ContentFit,
+        playlist::{ContentFit, Orientation, OrientationLimit},
         shader::CustomShaders,
     },
 };
@@ -39,23 +39,6 @@ const AUDIO_STEP: Duration = Duration::from_secs(10);
 const VIDEO_STEP: Duration = Duration::from_secs(10);
 #[cfg(feature = "video")]
 const VIDEO_SEEK_ACCURATE: bool = false;
-
-#[cfg(feature = "audio")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PlayerShaderChoice {
-    Auto,
-    Shader(Shader),
-}
-
-#[cfg(feature = "audio")]
-impl ToString for PlayerShaderChoice {
-    fn to_string(&self) -> String {
-        match self {
-            Self::Auto => lang::state::auto(),
-            Self::Shader(shader) => shader.to_string(),
-        }
-    }
-}
 
 fn timestamps<'a>(current: Duration, total: Duration) -> Element<'a> {
     let current = current.as_secs();
@@ -192,6 +175,7 @@ pub enum Event {
     SetMute(bool),
     SetVolume(f32),
     SetShaderOverride(Option<Shader>),
+    MoveShaderOverride(usize, EditDirection),
     ShowShaderMenu(Option<bool>),
     Seek(Duration),
     SeekRelative(f64),
@@ -319,7 +303,7 @@ pub enum Player {
         spectrum: audio::fft::Spectrum,
         fft_engine: Arc<std::sync::Mutex<audio::fft::FftEngine>>,
         shader: Option<Shader>,
-        shader_override: Option<Shader>,
+        shader_overrides: Vec<Shader>,
         selecting_shader: bool,
         visualizer_time: f32,
         visualizer_dt: f32,
@@ -445,7 +429,7 @@ impl Player {
                         spectrum,
                         fft_engine,
                         shader,
-                        shader_override: None,
+                        shader_overrides: Vec::new(),
                         selecting_shader: false,
                         visualizer_time: 0.0,
                         visualizer_dt: 0.0,
@@ -589,18 +573,18 @@ impl Player {
         let _ = next;
     }
 
-    fn current_shader_override(&self) -> Option<Shader> {
+    fn current_shader_overrides(&self) -> Vec<Shader> {
         match self {
             #[cfg(feature = "audio")]
-            Self::Audio { shader_override, .. } => shader_override.clone(),
-            _ => None,
+            Self::Audio { shader_overrides, .. } => shader_overrides.clone(),
+            _ => Vec::new(),
         }
     }
 
-    fn set_shader_override(&mut self, next: Option<Shader>) {
+    fn set_shader_overrides(&mut self, next: Vec<Shader>) {
         #[cfg(feature = "audio")]
-        if let Self::Audio { shader_override, .. } = self {
-            *shader_override = next;
+        if let Self::Audio { shader_overrides, .. } = self {
+            *shader_overrides = next;
         }
         #[cfg(not(feature = "audio"))]
         let _ = next;
@@ -617,7 +601,7 @@ impl Player {
     pub fn swap_media(&mut self, media: &Media, playback: &Playback, custom_shaders: &CustomShaders) -> Result<(), ()> {
         let playback = playback.with_muted_maybe(self.is_muted());
         let hovered = self.is_hovered();
-        let shader_override = self.current_shader_override();
+        let shader_overrides = self.current_shader_overrides();
 
         let mut error = false;
         *self = match Self::new(media, &playback, custom_shaders) {
@@ -629,7 +613,7 @@ impl Player {
         };
 
         self.set_hovered(hovered);
-        self.set_shader_override(shader_override);
+        self.set_shader_overrides(shader_overrides);
 
         if error { Err(()) } else { Ok(()) }
     }
@@ -955,7 +939,7 @@ impl Player {
             spectrum: _,
             fft_engine: _,
             shader,
-            shader_override,
+            shader_overrides,
             selecting_shader,
             visualizer_time,
             visualizer_dt,
@@ -964,7 +948,7 @@ impl Player {
             let playback = playback.with_paused(*paused).with_muted(sink.volume() == 0.0);
             let position = sink.get_pos();
             let current_shader = shader.clone();
-            let current_override = shader_override.clone();
+            let current_overrides = shader_overrides.clone();
 
             *self = match Self::load_audio(media.path(), &playback, position) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => Self::Audio {
@@ -982,7 +966,7 @@ impl Player {
                     spectrum,
                     fft_engine,
                     shader: current_shader,
-                    shader_override: current_override,
+                    shader_overrides: current_overrides,
                     selecting_shader: *selecting_shader,
                     visualizer_time: *visualizer_time,
                     visualizer_dt: *visualizer_dt,
@@ -1049,6 +1033,7 @@ impl Player {
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
                 Event::SetShaderOverride(_) => None,
+                Event::MoveShaderOverride(..) => None,
                 Event::ShowShaderMenu(_) => None,
                 Event::Seek(_) => None,
                 Event::SeekRelative(_) => None,
@@ -1077,6 +1062,7 @@ impl Player {
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
                 Event::SetShaderOverride(_) => None,
+                Event::MoveShaderOverride(..) => None,
                 Event::ShowShaderMenu(_) => None,
                 Event::Seek(_) => None,
                 Event::SeekRelative(_) => None,
@@ -1124,6 +1110,7 @@ impl Player {
                 }
                 Event::SetVolume(_) => None,
                 Event::SetShaderOverride(_) => None,
+                Event::MoveShaderOverride(..) => None,
                 Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
@@ -1196,6 +1183,7 @@ impl Player {
                 }
                 Event::SetVolume(_) => None,
                 Event::SetShaderOverride(_) => None,
+                Event::MoveShaderOverride(..) => None,
                 Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
@@ -1269,6 +1257,7 @@ impl Player {
                 }
                 Event::SetVolume(_) => None,
                 Event::SetShaderOverride(_) => None,
+                Event::MoveShaderOverride(..) => None,
                 Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
@@ -1346,7 +1335,7 @@ impl Player {
                 hovered,
                 need_play_on_focus,
                 shader,
-                shader_override,
+                shader_overrides,
                 selecting_shader,
                 ..
             } => match event {
@@ -1377,17 +1366,32 @@ impl Player {
                     }
                     None
                 }
-                Event::SetShaderOverride(next) => {
-                    *selecting_shader = false;
-                    if next.is_none() {
-                        if let Some(pinned) = shader_override.take() {
-                            *shader = Some(pinned);
+                Event::SetShaderOverride(next) => match next {
+                    None => {
+                        if let Some(first) = shader_overrides.first().cloned() {
+                            *shader = Some(first);
                         }
+                        shader_overrides.clear();
                         Some(Update::ShaderOverrideCleared)
-                    } else {
-                        *shader_override = next;
-                        None
                     }
+                    Some(target) => {
+                        if let Some(pos) = shader_overrides.iter().position(|s| s == &target) {
+                            let removed = shader_overrides.remove(pos);
+                            if shader_overrides.is_empty() {
+                                *shader = Some(removed);
+                                Some(Update::ShaderOverrideCleared)
+                            } else {
+                                None
+                            }
+                        } else {
+                            shader_overrides.push(target);
+                            None
+                        }
+                    }
+                },
+                Event::MoveShaderOverride(index, direction) => {
+                    shader_overrides.swap(index, direction.shift(index));
+                    None
                 }
                 Event::ShowShaderMenu(show) => {
                     *selecting_shader = show.unwrap_or(!*selecting_shader);
@@ -1481,6 +1485,7 @@ impl Player {
                     None
                 }
                 Event::SetShaderOverride(_) => None,
+                Event::MoveShaderOverride(..) => None,
                 Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
@@ -1552,6 +1557,9 @@ impl Player {
         selected: bool,
         obscured: bool,
         content_fit: ContentFit,
+        orientation: Orientation,
+        orientation_limit: OrientationLimit,
+        spacing: u32,
         theme: &style::Theme,
         vis_theme: Option<config::Theme>,
         custom_shaders: &CustomShaders,
@@ -1565,6 +1573,9 @@ impl Player {
                 selected,
                 obscured,
                 content_fit,
+                orientation,
+                orientation_limit,
+                spacing,
                 viewport,
                 &theme,
                 vis_theme,
@@ -1611,6 +1622,9 @@ impl Player {
         selected: bool,
         obscured: bool,
         content_fit: ContentFit,
+        orientation: Orientation,
+        orientation_limit: OrientationLimit,
+        spacing: u32,
         viewport: iced::Size,
         theme: &style::Theme,
         vis_theme: Option<config::Theme>,
@@ -2182,7 +2196,7 @@ impl Player {
                 hovered,
                 spectrum,
                 shader,
-                shader_override,
+                shader_overrides,
                 selecting_shader,
                 visualizer_time,
                 visualizer_dt,
@@ -2200,72 +2214,137 @@ impl Player {
                         .class(style::Container::ModalBackground),
                 );
 
-                let effective_shader = shader_override.as_ref().or(shader.as_ref());
+                let active_shaders: Vec<&Shader> = if !shader_overrides.is_empty() {
+                    shader_overrides.iter().collect()
+                } else {
+                    shader.iter().collect()
+                };
 
                 let shader_tooltip = format!(
                     "{} {}",
                     lang::field(&lang::thing::shader()),
-                    match effective_shader {
-                        Some(s) => custom_shaders.display_name_tagged(s),
-                        None => lang::state::off(),
+                    if active_shaders.is_empty() {
+                        lang::state::off()
+                    } else {
+                        active_shaders
+                            .iter()
+                            .map(|s| custom_shaders.display_name_tagged(s))
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     }
                 );
 
-                let shader_menu = {
-                    let mut items = Column::new().spacing(0).padding(4);
+                let shader_menu =
+                    {
+                        let mut items = Column::new().spacing(2).padding(4);
 
-                    let make_item = |choice: PlayerShaderChoice| {
-                        let (label, next) = match &choice {
-                            PlayerShaderChoice::Auto => (lang::state::auto(), None),
-                            PlayerShaderChoice::Shader(s) => (custom_shaders.display_name(s), Some(s.clone())),
-                        };
-                        let is_active = *shader_override == next;
-                        let item = if is_active {
-                            button::primary(label)
-                        } else {
-                            button::bare(label)
-                        };
-                        item.width(Length::Fill)
-                            .on_press(Message::Player {
+                        items = items.push(
+                            button::bare(lang::action::reset())
+                                .width(Length::Fill)
+                                .on_press_maybe((!shader_overrides.is_empty()).then(|| Message::Player {
+                                    grid_id,
+                                    player_id,
+                                    event: Event::SetShaderOverride(None),
+                                }))
+                                .padding([4, 8]),
+                        );
+
+                        let make_checkbox = |label: String, checked: bool, shader: Shader| {
+                            checkbox(label, checked, move |_| Message::Player {
                                 grid_id,
                                 player_id,
-                                event: Event::SetShaderOverride(next),
+                                event: Event::SetShaderOverride(Some(shader.clone())),
                             })
-                            .padding([4, 8])
-                    };
+                            .size(16)
+                            .width(Length::Fill)
+                        };
 
-                    items = items.push(make_item(PlayerShaderChoice::Auto));
-                    for s in Shader::ALL {
-                        items = items.push(make_item(PlayerShaderChoice::Shader(s.clone())));
-                    }
+                        let unselected_builtin: Vec<_> =
+                            Shader::ALL.iter().filter(|s| !shader_overrides.contains(s)).collect();
+                        let unselected_custom: Vec<_> = custom_shaders
+                            .shaders()
+                            .into_iter()
+                            .filter(|s| !shader_overrides.contains(s))
+                            .collect();
 
-                    if !custom_shaders.is_empty() {
-                        items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
-                        for s in custom_shaders.shaders() {
-                            items = items.push(make_item(PlayerShaderChoice::Shader(s)));
+                        let mut has_section = false;
+
+                        if !shader_overrides.is_empty() {
+                            let can_reorder = shader_overrides.len() > 1;
+                            for (index, s) in shader_overrides.iter().enumerate() {
+                                let mut row = Row::new()
+                                    .spacing(4)
+                                    .align_y(alignment::Vertical::Center)
+                                    .push(make_checkbox(custom_shaders.display_name_tagged(s), true, s.clone()));
+
+                                if can_reorder {
+                                    row = row
+                                        .push(button::mini_icon(Icon::ArrowUpward).on_press_maybe((index > 0).then(
+                                            || Message::Player {
+                                                grid_id,
+                                                player_id,
+                                                event: Event::MoveShaderOverride(index, EditDirection::Up),
+                                            },
+                                        )))
+                                        .push(button::mini_icon(Icon::ArrowDownward).on_press_maybe(
+                                            (index + 1 < shader_overrides.len()).then(|| Message::Player {
+                                                grid_id,
+                                                player_id,
+                                                event: Event::MoveShaderOverride(index, EditDirection::Down),
+                                            }),
+                                        ));
+                                }
+
+                                items = items.push(Container::new(row).padding([2, 8]));
+                            }
+                            has_section = true;
                         }
-                    }
 
-                    DropDown::new(
-                        button::icon(Icon::Gradient)
-                            .on_press(Message::Player {
-                                grid_id,
-                                player_id,
-                                event: Event::ShowShaderMenu(None),
-                            })
-                            .tooltip(shader_tooltip),
-                        Container::new(Scrollable::new(items))
-                            .width(Length::Fixed(210.0))
-                            .max_height(220.0)
-                            .class(style::Container::Tooltip),
-                        *selecting_shader,
-                    )
-                    .on_dismiss(Message::Player {
-                        grid_id,
-                        player_id,
-                        event: Event::ShowShaderMenu(Some(false)),
-                    })
-                };
+                        if !unselected_builtin.is_empty() {
+                            if has_section {
+                                items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
+                            }
+                            for s in unselected_builtin {
+                                items = items.push(
+                                    Container::new(make_checkbox(custom_shaders.display_name(s), false, s.clone()))
+                                        .padding([2, 8]),
+                                );
+                            }
+                            has_section = true;
+                        }
+
+                        if !unselected_custom.is_empty() {
+                            if has_section {
+                                items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
+                            }
+                            for s in unselected_custom {
+                                items = items.push(
+                                    Container::new(make_checkbox(custom_shaders.display_name(&s), false, s))
+                                        .padding([2, 8]),
+                                );
+                            }
+                        }
+
+                        DropDown::new(
+                            button::icon(Icon::Gradient)
+                                .on_press(Message::Player {
+                                    grid_id,
+                                    player_id,
+                                    event: Event::ShowShaderMenu(None),
+                                })
+                                .tooltip(shader_tooltip),
+                            Container::new(Scrollable::new(items))
+                                .width(Length::Fixed(300.0))
+                                .max_height(260.0)
+                                .class(style::Container::Tooltip),
+                            *selecting_shader,
+                        )
+                        .on_dismiss(Message::Player {
+                            grid_id,
+                            player_id,
+                            event: Event::ShowShaderMenu(Some(false)),
+                        })
+                    };
 
                 let top_controls = overlay.top_controls.then_some(
                     Container::new(
@@ -2388,10 +2467,17 @@ impl Player {
                     (sink.get_pos().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
                 };
 
-                let body: Option<Container> = match effective_shader {
-                    Some(active_shader) => Some(
+                let body: Option<Container> = match active_shaders.as_slice() {
+                    [] => (!overlay.show).then_some(
+                        Container::new(Icon::Music.max_control())
+                            .align_x(Alignment::Center)
+                            .align_y(Alignment::Center)
+                            .width(Length::Fill)
+                            .height(Length::Fill),
+                    ),
+                    [active_shader] => Some(
                         Container::new(audio::visualizer::new(
-                            active_shader.clone(),
+                            (*active_shader).clone(),
                             custom_shaders,
                             spectrum,
                             *visualizer_time,
@@ -2404,13 +2490,33 @@ impl Player {
                         .width(Length::Fill)
                         .height(Length::Fill),
                     ),
-                    None => (!overlay.show).then_some(
-                        Container::new(Icon::Music.max_control())
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .width(Length::Fill)
-                            .height(Length::Fill),
-                    ),
+                    shaders => {
+                        let items = shaders
+                            .iter()
+                            .map(|active_shader| {
+                                Container::new(audio::visualizer::new(
+                                    (*active_shader).clone(),
+                                    custom_shaders,
+                                    spectrum,
+                                    *visualizer_time,
+                                    *visualizer_dt,
+                                    progress as f32,
+                                    *paused,
+                                    theme,
+                                    vis_theme,
+                                ))
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .into()
+                            })
+                            .collect();
+
+                        Some(
+                            grid::arrange(items, orientation, orientation_limit, spacing)
+                                .width(Length::Fill)
+                                .height(Length::Fill),
+                        )
+                    }
                 };
 
                 Stack::new()

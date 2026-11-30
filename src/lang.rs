@@ -464,6 +464,10 @@ pub mod action {
         translate("action-reload-custom-shaders")
     }
 
+    pub fn reset() -> String {
+        translate("action-reset")
+    }
+
     pub fn save_playlist() -> String {
         translate("action-save-playlist")
     }

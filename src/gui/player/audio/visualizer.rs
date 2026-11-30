@@ -293,7 +293,7 @@ impl shader::Primitive for VisualizerPrimitive {
         let particle_layout = pipeline.particle_bind_group_layout.clone();
         let sampler = pipeline.sampler.clone();
 
-        let instance = pipeline.get_or_create_instance(self.id, device, physical_width, physical_height);
+        let instance = pipeline.get_or_create_instance(self.id, &self.shader, device, physical_width, physical_height);
 
         // Lazily allocate particle buffers if this instance switches to a particle shader.
         if particle_enabled && instance.particle_buffer.is_none() {
@@ -551,7 +551,7 @@ impl shader::Primitive for VisualizerPrimitive {
         if !matches!(pipeline.shaders.get(&self.shader), Some(Some(_))) {
             return false;
         }
-        let Some(instance) = pipeline.instances.get(&self.id) else {
+        let Some(instance) = pipeline.instances.get(&(self.id, self.shader.clone())) else {
             return false;
         };
 
@@ -591,7 +591,7 @@ pub struct VisualizerPipeline {
     blit_bind_group_layout: wgpu::BindGroupLayout,
     particle_bind_group_layout: Option<wgpu::BindGroupLayout>,
     sampler: wgpu::Sampler,
-    instances: HashMap<u64, InstanceBuffers>,
+    instances: HashMap<(u64, Shader), InstanceBuffers>,
     custom_generation: u64,
 }
 
@@ -799,6 +799,7 @@ impl VisualizerPipeline {
     pub fn get_or_create_instance(
         &mut self,
         id: u64,
+        shader: &Shader,
         device: &wgpu::Device,
         phys_width: u32,
         phys_height: u32,
@@ -807,7 +808,7 @@ impl VisualizerPipeline {
         let fragment_layout = self.fragment_bind_group_layout.as_ref().unwrap();
         let blit_layout = &self.blit_bind_group_layout;
 
-        self.instances.entry(id).or_insert_with(|| {
+        self.instances.entry((id, shader.clone())).or_insert_with(|| {
             let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("visualizer uniforms"),
                 size: std::mem::size_of::<Uniforms>() as u64,

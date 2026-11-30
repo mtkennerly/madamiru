@@ -59,6 +59,7 @@ action-pause-when-window-loses-focus = Pause when window loses focus
 action-play = Play
 action-play-for-this-many-seconds = Play for this many seconds
 action-reload-custom-shaders = Reload custom shaders
+action-reset = Reset
 action-save-playlist = Save playlist
 action-save-playlist-as-new-file = Save playlist as new file
 action-scale = Scale

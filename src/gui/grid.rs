@@ -69,6 +69,68 @@ impl Settings {
     }
 }
 
+pub fn arrange<'a>(
+    items: Vec<Element<'a>>,
+    orientation: Orientation,
+    orientation_limit: OrientationLimit,
+    spacing: u32,
+) -> Container<'a> {
+    let mut row = Row::new().spacing(spacing);
+    let mut column = Column::new().spacing(spacing);
+    let mut count = 0;
+    let limit = match orientation_limit {
+        OrientationLimit::Automatic => {
+            let mut limit = 1;
+            while items.len() > limit * limit {
+                limit += 1;
+            }
+            limit
+        }
+        OrientationLimit::Fixed(limit) => limit.get(),
+    };
+
+    for item in items {
+        match orientation {
+            Orientation::Horizontal => {
+                row = row.push(item);
+            }
+            Orientation::Vertical => {
+                column = column.push(item);
+            }
+        }
+        count += 1;
+
+        if count == limit {
+            count = 0;
+            match orientation {
+                Orientation::Horizontal => {
+                    column = column.push(row);
+                    row = Row::new().spacing(spacing);
+                }
+                Orientation::Vertical => {
+                    row = row.push(column);
+                    column = Column::new().spacing(spacing);
+                }
+            }
+        }
+    }
+
+    match orientation {
+        Orientation::Horizontal => {
+            if count > 0 {
+                column = column.push(row);
+            }
+            Container::new(column)
+        }
+        Orientation::Vertical => {
+            if count > 0 {
+                row = row.push(column);
+            }
+            Container::new(row)
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Grid {
     sources: Vec<media::Source>,
@@ -387,18 +449,6 @@ impl Grid {
         self.players.get(player_id.0)
     }
 
-    fn calculate_row_limit(&self) -> usize {
-        let mut limit = 1;
-        loop {
-            if self.players.len() > limit * limit {
-                limit += 1;
-            } else {
-                break;
-            }
-        }
-        limit
-    }
-
     #[must_use]
     pub fn update(
         &mut self,
@@ -564,69 +614,43 @@ impl Grid {
         let padding = view_config.media_padding as u16;
         let vis_theme = self.visualizer.effective_theme(vis_config);
 
-        let mut row = Row::new().spacing(spacing);
-        let mut column = Column::new().spacing(spacing);
-        let mut count = 0;
-        let limit = match self.orientation_limit {
-            OrientationLimit::Automatic => self.calculate_row_limit(),
-            OrientationLimit::Fixed(limit) => limit.get(),
-        };
-
-        for (i, player) in self.players.iter().enumerate() {
-            let player_id = player::Id(i);
-            let selected_player = selected_player == Some(player_id);
-            let new = Container::new(player.view(
-                grid_id,
-                player_id,
-                selected || selected_player,
-                obscured,
-                self.content_fit,
-                theme,
-                vis_theme,
-                custom_shaders,
-            ))
-            .padding(padding)
-            .class(style::Container::Player {
-                selected: selected_player,
-            });
-
-            match self.orientation {
-                Orientation::Horizontal => {
-                    row = row.push(new);
-                }
-                Orientation::Vertical => {
-                    column = column.push(new);
-                }
-            }
-            count += 1;
-
-            if count == limit {
-                count = 0;
-                match self.orientation {
-                    Orientation::Horizontal => {
-                        column = column.push(row);
-                        row = Row::new().spacing(spacing);
-                    }
-                    Orientation::Vertical => {
-                        row = row.push(column);
-                        column = Column::new().spacing(spacing);
-                    }
-                }
-            }
-        }
-
-        let mut body = match self.orientation {
-            Orientation::Horizontal => Container::new(column.push(row)),
-            Orientation::Vertical => Container::new(row.push(column)),
-        };
-
-        if self.players.is_empty() {
-            body = Container::new("")
+        let body = if self.players.is_empty() {
+            Container::new("")
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(padding)
-                .class(style::Container::Player { selected: false });
-        }
+                .class(style::Container::Player { selected: false })
+        } else {
+            let items = self
+                .players
+                .iter()
+                .enumerate()
+                .map(|(i, player)| {
+                    let player_id = player::Id(i);
+                    let selected_player = selected_player == Some(player_id);
+                    Container::new(player.view(
+                        grid_id,
+                        player_id,
+                        selected || selected_player,
+                        obscured,
+                        self.content_fit,
+                        self.orientation,
+                        self.orientation_limit,
+                        spacing,
+                        theme,
+                        vis_theme,
+                        custom_shaders,
+                    ))
+                    .padding(padding)
+                    .class(style::Container::Player {
+                        selected: selected_player,
+                    })
+                    .into()
+                })
+                .collect();
+
+            arrange(items, self.orientation, self.orientation_limit, spacing)
+        };
 
         Stack::new()
             .push(body)
