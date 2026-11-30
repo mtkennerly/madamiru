@@ -159,7 +159,7 @@ impl VisualizerOverride {
     }
 
     pub fn effective_mode(&self, app: &config::Visualizer) -> config::VisualizerMode {
-        self.mode.unwrap_or(app.mode)
+        self.mode.clone().unwrap_or_else(|| app.mode.clone())
     }
 
     pub fn effective_theme(&self, app: &config::Visualizer) -> Option<config::Theme> {

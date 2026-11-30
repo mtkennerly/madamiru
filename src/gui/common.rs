@@ -117,6 +117,8 @@ pub enum Message {
     Menu {
         message: Box<Self>,
     },
+    ReloadCustomShaders,
+    OpenCustomShadersDir,
 }
 
 impl Message {

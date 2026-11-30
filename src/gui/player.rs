@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use iced::{
     Alignment, Length, alignment, padding,
-    widget::{Image, Responsive, Scrollable, Svg, mouse_area, space},
+    widget::{Image, Responsive, Scrollable, Svg, mouse_area, rule, space},
 };
 use iced_moving_picture::moving_picture;
 
@@ -28,6 +28,7 @@ use crate::{
     resource::{
         config::{self, Playback, Shader},
         playlist::ContentFit,
+        shader::CustomShaders,
     },
 };
 
@@ -40,19 +41,10 @@ const VIDEO_STEP: Duration = Duration::from_secs(10);
 const VIDEO_SEEK_ACCURATE: bool = false;
 
 #[cfg(feature = "audio")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum PlayerShaderChoice {
     Auto,
     Shader(Shader),
-}
-
-#[cfg(feature = "audio")]
-impl PlayerShaderChoice {
-    fn all() -> Vec<Self> {
-        std::iter::once(Self::Auto)
-            .chain(Shader::ALL.iter().copied().map(Self::Shader))
-            .collect()
-    }
 }
 
 #[cfg(feature = "audio")]
@@ -350,7 +342,10 @@ impl Default for Player {
 
 impl Player {
     #[allow(clippy::result_large_err)]
-    pub fn new(media: &Media, playback: &Playback) -> Result<Self, Self> {
+    pub fn new(media: &Media, playback: &Playback, custom_shaders: &CustomShaders) -> Result<Self, Self> {
+        #[cfg(not(feature = "audio"))]
+        let _ = custom_shaders;
+
         match media {
             Media::Image { path } => match Self::load_image(path) {
                 Ok(handle) => Ok(Self::Image {
@@ -425,9 +420,11 @@ impl Player {
             #[cfg(feature = "audio")]
             Media::Audio { path } => match Self::load_audio(path, playback, Duration::from_millis(0)) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => {
-                    let shader = playback
-                        .visualizer
-                        .pick_shader(playback.visualizer.mode, spectrum.snapshot().seed);
+                    let shader = playback.visualizer.pick_shader(
+                        &playback.visualizer.mode,
+                        spectrum.snapshot().seed,
+                        custom_shaders,
+                    );
 
                     Ok(Self::Audio {
                         media: media.clone(),
@@ -571,10 +568,10 @@ impl Player {
         Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine))
     }
 
-    pub fn current_shader(&self) -> Option<Shader> {
+    pub fn current_shader(&self) -> Option<&Shader> {
         match self {
             #[cfg(feature = "audio")]
-            Self::Audio { shader, .. } => *shader,
+            Self::Audio { shader, .. } => shader.as_ref(),
             _ => None,
         }
     }
@@ -591,7 +588,7 @@ impl Player {
     fn current_shader_override(&self) -> Option<Shader> {
         match self {
             #[cfg(feature = "audio")]
-            Self::Audio { shader_override, .. } => *shader_override,
+            Self::Audio { shader_override, .. } => shader_override.clone(),
             _ => None,
         }
     }
@@ -613,13 +610,13 @@ impl Player {
         }
     }
 
-    pub fn swap_media(&mut self, media: &Media, playback: &Playback) -> Result<(), ()> {
+    pub fn swap_media(&mut self, media: &Media, playback: &Playback, custom_shaders: &CustomShaders) -> Result<(), ()> {
         let playback = playback.with_muted_maybe(self.is_muted());
         let hovered = self.is_hovered();
         let shader_override = self.current_shader_override();
 
         let mut error = false;
-        *self = match Self::new(media, &playback) {
+        *self = match Self::new(media, &playback, custom_shaders) {
             Ok(player) => player,
             Err(player) => {
                 error = true;
@@ -962,8 +959,8 @@ impl Player {
         {
             let playback = playback.with_paused(*paused).with_muted(sink.volume() == 0.0);
             let position = sink.get_pos();
-            let current_shader = *shader;
-            let current_override = *shader_override;
+            let current_shader = shader.clone();
+            let current_override = shader_override.clone();
 
             *self = match Self::load_audio(media.path(), &playback, position) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => Self::Audio {
@@ -1553,8 +1550,10 @@ impl Player {
         content_fit: ContentFit,
         theme: &style::Theme,
         vis_theme: Option<config::Theme>,
+        custom_shaders: &CustomShaders,
     ) -> Element {
         let theme = *theme;
+        let custom_shaders = custom_shaders.clone();
         Responsive::new(move |viewport| {
             mouse_area(self.view_inner(
                 grid_id,
@@ -1565,6 +1564,7 @@ impl Player {
                 viewport,
                 &theme,
                 vis_theme,
+                &custom_shaders,
             ))
             .on_enter(if obscured {
                 Message::Ignore
@@ -1610,6 +1610,7 @@ impl Player {
         viewport: iced::Size,
         theme: &style::Theme,
         vis_theme: Option<config::Theme>,
+        custom_shaders: &CustomShaders,
     ) -> Element {
         match self {
             Self::Idle { hovered } => {
@@ -2195,7 +2196,7 @@ impl Player {
                         .class(style::Container::ModalBackground),
                 );
 
-                let effective_shader = shader_override.or(*shader);
+                let effective_shader = shader_override.as_ref().or(shader.as_ref());
 
                 let shader_tooltip = format!(
                     "{} {}",
@@ -2209,26 +2210,36 @@ impl Player {
                 let shader_menu = {
                     let mut items = Column::new().spacing(0).padding(4);
 
-                    for choice in PlayerShaderChoice::all() {
-                        let next = match choice {
+                    let make_item = |choice: PlayerShaderChoice| {
+                        let next = match &choice {
                             PlayerShaderChoice::Auto => None,
-                            PlayerShaderChoice::Shader(s) => Some(s),
+                            PlayerShaderChoice::Shader(s) => Some(s.clone()),
                         };
                         let is_active = *shader_override == next;
                         let item = if is_active {
                             button::primary(choice.to_string())
                         } else {
                             button::bare(choice.to_string())
-                        }
-                        .width(Length::Fill)
-                        .on_press(Message::Player {
-                            grid_id,
-                            player_id,
-                            event: Event::SetShaderOverride(next),
-                        })
-                        .padding([4, 8]);
+                        };
+                        item.width(Length::Fill)
+                            .on_press(Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::SetShaderOverride(next),
+                            })
+                            .padding([4, 8])
+                    };
 
-                        items = items.push(item);
+                    items = items.push(make_item(PlayerShaderChoice::Auto));
+                    for s in Shader::ALL {
+                        items = items.push(make_item(PlayerShaderChoice::Shader(s.clone())));
+                    }
+
+                    if !custom_shaders.is_empty() {
+                        items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
+                        for s in custom_shaders.shaders() {
+                            items = items.push(make_item(PlayerShaderChoice::Shader(s)));
+                        }
                     }
 
                     DropDown::new(
@@ -2376,7 +2387,8 @@ impl Player {
                 let body: Option<Container> = match effective_shader {
                     Some(active_shader) => Some(
                         Container::new(audio::visualizer::new(
-                            active_shader,
+                            active_shader.clone(),
+                            custom_shaders,
                             spectrum,
                             *visualizer_time,
                             *visualizer_dt,

@@ -4,11 +4,15 @@ use iced::{
     Length, wgpu,
     widget::{self, shader},
 };
+use std::sync::Arc;
 
 use super::fft::{CHROMA_LEN, HISTORY_LEN, SPECTRUM_HISTORY_SIZE, Spectrum};
 use crate::{
     gui::{common::Message, style::Theme},
-    resource::config::{self, Shader},
+    resource::{
+        config::{self, Shader},
+        shader::CustomShaders,
+    },
 };
 
 const BLIT: &str = include_str!("../../../../shaders/common/blit.wgsl");
@@ -23,17 +27,22 @@ const BINS: usize = 64;
 const WAVEFORM_LEN: usize = 256;
 const REQUIRED_FRAGMENT_STORAGE_BUFFERS: u32 = 5;
 
-fn shader_source_body(shader: Shader) -> &'static str {
+fn shader_source_body(shader: &Shader) -> Option<&'static str> {
     match shader {
-        Shader::ChladniPlate => include_str!("../../../../shaders/visualizers/chladni_plate.wgsl"),
-        Shader::ChromagramAstrolabe => include_str!("../../../../shaders/visualizers/chromagram_astrolabe.wgsl"),
-        Shader::LiquidMarbling => include_str!("../../../../shaders/visualizers/liquid_marbling.wgsl"),
-        Shader::PhosphorVectorscope => include_str!("../../../../shaders/visualizers/phosphor_vectorscope.wgsl"),
-        Shader::PillarSpectrum => include_str!("../../../../shaders/visualizers/pillar_spectrum.wgsl"),
-        Shader::RidgelineTerrain => include_str!("../../../../shaders/visualizers/ridgeline_terrain.wgsl"),
-        Shader::ShimmerLattice => include_str!("../../../../shaders/visualizers/shimmer_lattice.wgsl"),
-        Shader::TectonicMosaic => include_str!("../../../../shaders/visualizers/tectonic_mosaic.wgsl"),
-        Shader::WavePool => include_str!("../../../../shaders/visualizers/wave_pool.wgsl"),
+        Shader::ChladniPlate => Some(include_str!("../../../../shaders/visualizers/chladni_plate.wgsl")),
+        Shader::ChromagramAstrolabe => Some(include_str!(
+            "../../../../shaders/visualizers/chromagram_astrolabe.wgsl"
+        )),
+        Shader::LiquidMarbling => Some(include_str!("../../../../shaders/visualizers/liquid_marbling.wgsl")),
+        Shader::PhosphorVectorscope => Some(include_str!(
+            "../../../../shaders/visualizers/phosphor_vectorscope.wgsl"
+        )),
+        Shader::PillarSpectrum => Some(include_str!("../../../../shaders/visualizers/pillar_spectrum.wgsl")),
+        Shader::RidgelineTerrain => Some(include_str!("../../../../shaders/visualizers/ridgeline_terrain.wgsl")),
+        Shader::ShimmerLattice => Some(include_str!("../../../../shaders/visualizers/shimmer_lattice.wgsl")),
+        Shader::TectonicMosaic => Some(include_str!("../../../../shaders/visualizers/tectonic_mosaic.wgsl")),
+        Shader::WavePool => Some(include_str!("../../../../shaders/visualizers/wave_pool.wgsl")),
+        Shader::Custom(_) => None,
     }
 }
 
@@ -81,6 +90,8 @@ const _: () = assert!(std::mem::size_of::<Uniforms>() == 176);
 #[derive(Debug)]
 pub struct Visualizer {
     shader: Shader,
+    custom_source: Option<Arc<str>>,
+    custom_generation: u64,
     spectrum: Spectrum,
     time: f32,
     dt: f32,
@@ -95,6 +106,7 @@ pub struct Visualizer {
 impl Visualizer {
     pub fn new(
         shader: Shader,
+        custom_shaders: &CustomShaders,
         spectrum: &Spectrum,
         time: f32,
         dt: f32,
@@ -104,9 +116,15 @@ impl Visualizer {
         vis_theme: Option<config::Theme>,
     ) -> Self {
         let colors = theme.visualizer_colors(vis_theme);
+        let custom_source = match &shader {
+            Shader::Custom(name) => custom_shaders.get(name),
+            _ => None,
+        };
 
         Self {
             shader,
+            custom_source,
+            custom_generation: custom_shaders.generation(),
             spectrum: spectrum.clone(),
             time,
             dt,
@@ -124,6 +142,8 @@ impl Visualizer {
 pub struct VisualizerPrimitive {
     id: u64,
     shader: Shader,
+    custom_source: Option<Arc<str>>,
+    custom_generation: u64,
     bins: Vec<f32>,
     history: Vec<[f32; 4]>,
     waveform: Vec<[f32; 2]>,
@@ -174,7 +194,9 @@ impl<Message> shader::Program<Message> for Visualizer {
 
         VisualizerPrimitive {
             id: self.spectrum.id(),
-            shader: self.shader,
+            shader: self.shader.clone(),
+            custom_source: self.custom_source.clone(),
+            custom_generation: self.custom_generation,
             bins: padded,
             history: snap.history,
             waveform: snap.waveform,
@@ -241,7 +263,19 @@ impl shader::Primitive for VisualizerPrimitive {
         let physical_width = (bounds.width * viewport.scale_factor()).round().max(1.0) as u32;
         let physical_height = (bounds.height * viewport.scale_factor()).round().max(1.0) as u32;
 
-        pipeline.ensure_shader_compiled(self.shader, device);
+        if pipeline.custom_generation != self.custom_generation {
+            pipeline.shaders.retain(|shader, _| !shader.is_custom());
+            pipeline.custom_generation = self.custom_generation;
+            for inst in pipeline.instances.values_mut() {
+                if inst.last_shader.as_ref().is_some_and(Shader::is_custom) {
+                    inst.particle_frame_counter = 0;
+                    inst.needs_initial_draw = true;
+                    inst.needs_particle_clear = true;
+                }
+            }
+        }
+
+        pipeline.ensure_shader_compiled(&self.shader, self.custom_source.as_deref(), device);
         let Some(compiled) = pipeline.shaders.get(&self.shader).and_then(Option::as_ref) else {
             return;
         };
@@ -401,8 +435,8 @@ impl shader::Primitive for VisualizerPrimitive {
             instance.last_theme = current_theme;
             instance.needs_initial_draw = true;
         }
-        if instance.last_shader != Some(self.shader) {
-            instance.last_shader = Some(self.shader);
+        if instance.last_shader.as_ref() != Some(&self.shader) {
+            instance.last_shader = Some(self.shader.clone());
             instance.particle_frame_counter = 0;
             instance.needs_initial_draw = true;
             instance.needs_particle_clear = true;
@@ -545,11 +579,12 @@ pub struct VisualizerPipeline {
     particle_bind_group_layout: Option<wgpu::BindGroupLayout>,
     sampler: wgpu::Sampler,
     instances: HashMap<u64, InstanceBuffers>,
+    custom_generation: u64,
 }
 
 impl VisualizerPipeline {
-    fn ensure_shader_compiled(&mut self, shader: Shader, device: &wgpu::Device) {
-        if self.shaders.contains_key(&shader) {
+    fn ensure_shader_compiled(&mut self, shader: &Shader, custom_source: Option<&str>, device: &wgpu::Device) {
+        if self.shaders.contains_key(shader) {
             return;
         }
 
@@ -558,11 +593,16 @@ impl VisualizerPipeline {
                 "Skipping visualizer shader '{}': GPU does not meet visualizer requirements",
                 shader.label()
             );
-            self.shaders.insert(shader, None);
+            self.shaders.insert(shader.clone(), None);
             return;
         };
 
-        let body = shader_source_body(shader);
+        let Some(body) = shader_source_body(shader).or(custom_source) else {
+            log::warn!("Skipping missing custom visualizer shader '{}'", shader.label());
+            self.shaders.insert(shader.clone(), None);
+            return;
+        };
+
         let particle_enabled = body.lines().any(|line| line.trim() == PARTICLE_FLAG);
 
         if particle_enabled && self.particle_bind_group_layout.is_none() {
@@ -570,7 +610,7 @@ impl VisualizerPipeline {
                 "Skipping visualizer shader '{}': GPU does not meet particle compute requirements",
                 shader.label()
             );
-            self.shaders.insert(shader, None);
+            self.shaders.insert(shader.clone(), None);
             return;
         }
 
@@ -727,12 +767,12 @@ impl VisualizerPipeline {
 
         if let Some(err) = validation_err.or(internal_err) {
             log::error!("Failed to compile visualizer shader '{}': {err}", shader.label());
-            self.shaders.insert(shader, None);
+            self.shaders.insert(shader.clone(), None);
             return;
         }
 
         self.shaders.insert(
-            shader,
+            shader.clone(),
             Some(CompiledShader {
                 user_pipeline,
                 particle_enabled,
@@ -1145,12 +1185,14 @@ impl shader::Pipeline for VisualizerPipeline {
             particle_bind_group_layout,
             sampler,
             instances: HashMap::new(),
+            custom_generation: 0,
         }
     }
 }
 
 pub fn new(
     shader_kind: Shader,
+    custom_shaders: &CustomShaders,
     spectrum: &Spectrum,
     time: f32,
     dt: f32,
@@ -1159,7 +1201,17 @@ pub fn new(
     theme: &Theme,
     vis_theme: Option<config::Theme>,
 ) -> widget::Shader<Message, Visualizer> {
-    let program = Visualizer::new(shader_kind, spectrum, time, dt, progress, paused, theme, vis_theme);
+    let program = Visualizer::new(
+        shader_kind,
+        custom_shaders,
+        spectrum,
+        time,
+        dt,
+        progress,
+        paused,
+        theme,
+        vis_theme,
+    );
     shader(program).width(Length::Fill).height(Length::Fill)
 }
 
@@ -1212,8 +1264,8 @@ mod tests {
 
     #[test]
     fn builtin_shaders_are_valid() {
-        for &shader in Shader::ALL {
-            let body = shader_source_body(shader);
+        for shader in Shader::ALL {
+            let body = shader_source_body(shader).unwrap();
             let particle_enabled = body.lines().any(|line| line.trim() == PARTICLE_FLAG);
             let source = if particle_enabled {
                 format!("{SHADER_HEADER}\n{PARTICLE_HEADER}\n{body}")

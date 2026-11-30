@@ -25,6 +25,7 @@ use crate::{
     resource::{
         config::{self, Config, Shader, Theme, VisualizerMode},
         playlist,
+        shader::CustomShaders,
     },
 };
 
@@ -38,13 +39,13 @@ pub fn scroll_down() -> Task<Message> {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct OverrideChoice<T>(Option<T>);
 
-impl<T: Copy> OverrideChoice<T> {
+impl<T: Clone> OverrideChoice<T> {
     fn all(items: &[T]) -> Vec<Self> {
         std::iter::once(Self(None))
-            .chain(items.iter().copied().map(|x| Self(Some(x))))
+            .chain(items.iter().cloned().map(|x| Self(Some(x))))
             .collect()
     }
 }
@@ -222,15 +223,31 @@ impl Modal {
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
         active_media: HashSet<&Media>,
+        custom_shaders: &CustomShaders,
     ) -> Option<Column> {
         let mut col = Column::new().spacing(15).padding(padding::right(10));
 
         match self {
             Self::Settings => {
-                let vis_mode = config.playback.visualizer.mode;
+                let vis_mode = config.playback.visualizer.mode.clone();
                 let mut vis_col = Column::new()
                     .spacing(10)
-                    .push(text(lang::field(&lang::thing::visualizer())))
+                    .push(
+                        Row::new()
+                            .align_y(Alignment::Center)
+                            .spacing(10)
+                            .push(text(lang::field(&lang::thing::visualizer())))
+                            .push(
+                                button::icon(Icon::FolderOpen)
+                                    .on_press(Message::OpenCustomShadersDir)
+                                    .tooltip(lang::action::open_shader_folder()),
+                            )
+                            .push(
+                                button::icon(Icon::Refresh)
+                                    .on_press(Message::ReloadCustomShaders)
+                                    .tooltip(lang::action::reload_custom_shaders()),
+                            ),
+                    )
                     .push(
                         Row::new()
                             .align_y(Alignment::Center)
@@ -243,14 +260,16 @@ impl Modal {
                             })),
                     );
 
-                if let VisualizerMode::Fixed(fixed) = vis_mode {
+                if let VisualizerMode::Fixed(fixed) = &vis_mode {
                     vis_col = vis_col.push(
                         Row::new()
                             .align_y(Alignment::Center)
                             .spacing(20)
                             .push(text(lang::field(&lang::thing::shader())))
-                            .push(pick_list(Shader::ALL, Some(fixed), |value| Message::Config {
-                                event: config::Event::VisualizerMode(VisualizerMode::Fixed(value)),
+                            .push(pick_list(custom_shaders.all_shaders(), Some(fixed.clone()), |value| {
+                                Message::Config {
+                                    event: config::Event::VisualizerMode(VisualizerMode::Fixed(value)),
+                                }
                             })),
                     );
                 }
@@ -274,14 +293,32 @@ impl Modal {
                 if matches!(vis_mode, VisualizerMode::Random | VisualizerMode::Deterministic) {
                     vis_col = vis_col.push(text(lang::field(&lang::thing::shaders())));
 
-                    for &shader in Shader::ALL {
+                    for shader in Shader::ALL {
+                        let s = shader.clone();
                         vis_col = vis_col.push(checkbox(
-                            shader.to_string(),
-                            config.playback.visualizer.is_shader_enabled(shader),
+                            s.to_string(),
+                            config.playback.visualizer.is_shader_enabled(&s),
                             move |enabled| Message::Config {
-                                event: config::Event::VisualizerShaderEnabled(shader, enabled),
+                                event: config::Event::VisualizerShaderEnabled(s.clone(), enabled),
                             },
                         ));
+                    }
+
+                    if !custom_shaders.is_empty() {
+                        vis_col = vis_col
+                            .push(Container::new(rule::horizontal(1)).width(275))
+                            .push(text(lang::field(&lang::state::custom())));
+
+                        for shader in custom_shaders.shaders() {
+                            let s = shader.clone();
+                            vis_col = vis_col.push(checkbox(
+                                s.label().to_string(),
+                                config.playback.visualizer.is_shader_enabled(&s),
+                                move |enabled| Message::Config {
+                                    event: config::Event::VisualizerShaderEnabled(s.clone(), enabled),
+                                },
+                            ));
+                        }
                     }
                 }
 
@@ -633,23 +670,27 @@ impl Modal {
                         .push(text(lang::field(&lang::thing::mode())))
                         .push(pick_list(
                             OverrideChoice::all(VisualizerMode::ALL),
-                            Some(OverrideChoice(settings.visualizer.mode.map(VisualizerMode::normalized))),
+                            Some(OverrideChoice(
+                                settings.visualizer.mode.as_ref().map(VisualizerMode::normalized),
+                            )),
                             |choice| Message::Modal {
                                 event: Event::EditedGridVisualizerMode { mode: choice.0 },
                             },
                         )),
                 );
 
-                if let Some(VisualizerMode::Fixed(fixed)) = settings.visualizer.mode {
+                if let Some(VisualizerMode::Fixed(fixed)) = &settings.visualizer.mode {
                     col = col.push(
                         Row::new()
                             .align_y(Alignment::Center)
                             .spacing(20)
                             .push(text(lang::field(&lang::thing::shader())))
-                            .push(pick_list(Shader::ALL, Some(fixed), |shader| Message::Modal {
-                                event: Event::EditedGridVisualizerMode {
-                                    mode: Some(VisualizerMode::Fixed(shader)),
-                                },
+                            .push(pick_list(custom_shaders.all_shaders(), Some(fixed.clone()), |shader| {
+                                Message::Modal {
+                                    event: Event::EditedGridVisualizerMode {
+                                        mode: Some(VisualizerMode::Fixed(shader)),
+                                    },
+                                }
                             })),
                     );
                 }
@@ -765,6 +806,7 @@ impl Modal {
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
         active_media: HashSet<&Media>,
+        custom_shaders: &CustomShaders,
     ) -> Container {
         Container::new(
             Column::new()
@@ -773,12 +815,20 @@ impl Modal {
                 .align_x(Alignment::Center)
                 .push(self.title(config))
                 .push(
-                    self.body(config, histories, modifiers, playlist, collection, active_media)
-                        .map(|body| {
-                            Container::new(Scrollable::new(body.padding([0, 30])).id((*SCROLLABLE).clone()))
-                                .padding(padding::right(5))
-                                .max_height(viewport.height - 300.0)
-                        }),
+                    self.body(
+                        config,
+                        histories,
+                        modifiers,
+                        playlist,
+                        collection,
+                        active_media,
+                        custom_shaders,
+                    )
+                    .map(|body| {
+                        Container::new(Scrollable::new(body.padding([0, 30])).id((*SCROLLABLE).clone()))
+                            .padding(padding::right(5))
+                            .max_height(viewport.height - 300.0)
+                    }),
                 )
                 .push(Container::new(self.controls())),
         )
@@ -931,6 +981,7 @@ impl Modal {
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
         active_media: HashSet<&Media>,
+        custom_shaders: &CustomShaders,
     ) -> Element {
         Stack::new()
             .push({
@@ -956,6 +1007,7 @@ impl Modal {
                     playlist,
                     collection,
                     active_media,
+                    custom_shaders,
                 )))
                 .center(Length::Fill)
                 .padding([0.0, (100.0 + viewport.width - 640.0).clamp(0.0, 100.0)]),

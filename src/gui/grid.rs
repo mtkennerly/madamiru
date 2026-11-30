@@ -20,6 +20,7 @@ use crate::{
     resource::{
         config::{self, Playback},
         playlist::{ContentFit, Orientation, OrientationLimit, VisualizerOverride},
+        shader::CustomShaders,
     },
 };
 
@@ -114,11 +115,11 @@ impl Grid {
             .with_visualizer_mode(self.visualizer.effective_mode(&playback.visualizer))
     }
 
-    pub fn sync_visualizers(&mut self, vis_config: &config::Visualizer) {
+    pub fn sync_visualizers(&mut self, vis_config: &config::Visualizer, custom_shaders: &CustomShaders) {
         let mode = self.visualizer.effective_mode(vis_config);
         for player in &mut self.players {
-            let prev = player.current_shader();
-            let picked = vis_config.reconcile_shader(mode, player.track_seed(), prev);
+            let picked =
+                vis_config.reconcile_shader(&mode, player.track_seed(), player.current_shader(), custom_shaders);
             player.set_shader(picked);
         }
     }
@@ -127,7 +128,13 @@ impl Grid {
         self.players.is_empty()
     }
 
-    pub fn tick(&mut self, elapsed: Duration, collection: &mut media::Collection, playback: &Playback) {
+    pub fn tick(
+        &mut self,
+        elapsed: Duration,
+        collection: &mut media::Collection,
+        playback: &Playback,
+        custom_shaders: &CustomShaders,
+    ) {
         let playback = self.playback(playback);
 
         let updates: Vec<_> = self
@@ -150,7 +157,10 @@ impl Grid {
 
                         match media {
                             Some(media) => {
-                                if self.players[index].swap_media(&media, &playback).is_err() {
+                                if self.players[index]
+                                    .swap_media(&media, &playback, custom_shaders)
+                                    .is_err()
+                                {
                                     collection.mark_error(&media);
                                 }
                             }
@@ -279,7 +289,13 @@ impl Grid {
             .collect()
     }
 
-    pub fn refresh(&mut self, collection: &mut media::Collection, playback: &Playback, context: media::RefreshContext) {
+    pub fn refresh(
+        &mut self,
+        collection: &mut media::Collection,
+        playback: &Playback,
+        context: media::RefreshContext,
+        custom_shaders: &CustomShaders,
+    ) {
         let playback = self.playback(playback);
         let mut active: HashSet<_> = self.active_media().into_iter().cloned().collect();
         let force = match context {
@@ -309,7 +325,7 @@ impl Grid {
 
                 match collection.one_new(&self.sources, active.iter().collect()) {
                     Some(new_media) => {
-                        if player.swap_media(&new_media, &playback).is_err() {
+                        if player.swap_media(&new_media, &playback, custom_shaders).is_err() {
                             collection.mark_error(&new_media);
                         }
                         active.insert(new_media);
@@ -322,14 +338,19 @@ impl Grid {
         }
     }
 
-    pub fn add_player(&mut self, collection: &mut media::Collection, playback: &Playback) -> Result<(), Error> {
+    pub fn add_player(
+        &mut self,
+        collection: &mut media::Collection,
+        playback: &Playback,
+        custom_shaders: &CustomShaders,
+    ) -> Result<(), Error> {
         let playback = self.playback(playback);
 
         let Some(media) = collection.one_new(&self.sources, self.active_media()) else {
             return Err(Error::NoMediaAvailable);
         };
 
-        match Player::new(&media, &playback) {
+        match Player::new(&media, &playback, custom_shaders) {
             Ok(player) => {
                 self.players.push(player);
             }
@@ -342,10 +363,16 @@ impl Grid {
         Ok(())
     }
 
-    pub fn add_player_with_media(&mut self, media: Media, collection: &mut media::Collection, playback: &Playback) {
+    pub fn add_player_with_media(
+        &mut self,
+        media: Media,
+        collection: &mut media::Collection,
+        playback: &Playback,
+        custom_shaders: &CustomShaders,
+    ) {
         let playback = self.playback(playback);
 
-        match Player::new(&media, &playback) {
+        match Player::new(&media, &playback, custom_shaders) {
             Ok(player) => {
                 self.players.push(player);
             }
@@ -373,7 +400,13 @@ impl Grid {
     }
 
     #[must_use]
-    pub fn update(&mut self, event: Event, collection: &mut media::Collection, playback: &Playback) -> Option<Update> {
+    pub fn update(
+        &mut self,
+        event: Event,
+        collection: &mut media::Collection,
+        playback: &Playback,
+        custom_shaders: &CustomShaders,
+    ) -> Option<Update> {
         let playback = self.playback(playback);
 
         match event {
@@ -412,7 +445,7 @@ impl Grid {
 
                             match media {
                                 Some(media) => {
-                                    if player.swap_media(&media, &playback).is_err() {
+                                    if player.swap_media(&media, &playback, custom_shaders).is_err() {
                                         collection.mark_error(&media);
                                     }
                                 }
@@ -430,7 +463,7 @@ impl Grid {
 
                             match media {
                                 Some(media) => {
-                                    if player.swap_media(&media, &playback).is_err() {
+                                    if player.swap_media(&media, &playback, custom_shaders).is_err() {
                                         collection.mark_error(&media);
                                     }
                                 }
@@ -452,9 +485,10 @@ impl Grid {
                         }
                         player::Update::ShaderOverrideCleared => {
                             let picked = playback.visualizer.reconcile_shader(
-                                playback.visualizer.mode,
+                                &playback.visualizer.mode,
                                 player.track_seed(),
                                 player.current_shader(),
+                                custom_shaders,
                             );
                             player.set_shader(picked);
                             None
@@ -471,6 +505,7 @@ impl Grid {
         event: player::Event,
         collection: &mut media::Collection,
         playback: &Playback,
+        custom_shaders: &CustomShaders,
     ) {
         let playback = self.playback(playback).with_synchronized(false);
 
@@ -489,6 +524,7 @@ impl Grid {
                 },
                 collection,
                 &playback,
+                custom_shaders,
             );
         }
     }
@@ -521,6 +557,7 @@ impl Grid {
         view_config: &config::View,
         vis_config: &config::Visualizer,
         theme: &style::Theme,
+        custom_shaders: &CustomShaders,
     ) -> Element {
         let obscured = obscured || dragging_file;
         let spacing = view_config.media_padding as u32;
@@ -546,6 +583,7 @@ impl Grid {
                 self.content_fit,
                 theme,
                 vis_theme,
+                custom_shaders,
             ))
             .padding(padding)
             .class(style::Container::Player {

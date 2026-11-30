@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod config;
 pub mod playlist;
+pub mod shader;
 
 use crate::prelude::{AnyError, StrictPath, app_dir};
 

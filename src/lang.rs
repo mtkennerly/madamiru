@@ -439,6 +439,10 @@ pub mod action {
         translate("action-open-playlist")
     }
 
+    pub fn open_shader_folder() -> String {
+        translate("action-open-shader-folder")
+    }
+
     pub fn pause() -> String {
         translate("action-pause")
     }
@@ -453,6 +457,10 @@ pub mod action {
 
     pub fn play_for_this_many_seconds() -> String {
         translate("action-play-for-this-many-seconds")
+    }
+
+    pub fn reload_custom_shaders() -> String {
+        translate("action-reload-custom-shaders")
     }
 
     pub fn save_playlist() -> String {
@@ -525,6 +533,10 @@ pub mod state {
 
     pub fn auto() -> String {
         translate("state-auto")
+    }
+
+    pub fn custom() -> String {
+        translate("state-custom")
     }
 
     pub fn dark() -> String {

@@ -52,11 +52,13 @@ action-mute = Mute
 action-open-file = Open file
 action-open-folder = Open folder
 action-open-playlist = Open playlist
+action-open-shader-folder = Open shader folder
 action-pause = Pause
 # This happens if the user switches to another app or minimizes this app.
 action-pause-when-window-loses-focus = Pause when window loses focus
 action-play = Play
 action-play-for-this-many-seconds = Play for this many seconds
+action-reload-custom-shaders = Reload custom shaders
 action-save-playlist = Save playlist
 action-save-playlist-as-new-file = Save playlist as new file
 action-scale = Scale
@@ -75,6 +77,7 @@ action-unmute = Unmute
 action-view-releases = View releases
 
 state-auto = Auto
+state-custom = Custom
 # This refers to the dark-colored theme.
 state-dark = Dark
 state-deterministic = Deterministic

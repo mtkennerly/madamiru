@@ -27,6 +27,7 @@ use crate::{
         cache::Cache,
         config::{self, Config},
         playlist::{self, Playlist},
+        shader::CustomShaders,
     },
 };
 
@@ -58,6 +59,7 @@ pub struct App {
     #[cfg_attr(not(feature = "audio"), allow(unused))]
     default_audio_output_device: Option<String>,
     window_mode: iced::window::Mode,
+    custom_shaders: CustomShaders,
 }
 
 impl App {
@@ -223,6 +225,7 @@ impl App {
                 #[cfg(not(feature = "audio"))]
                 default_audio_output_device: None,
                 window_mode: iced::window::Mode::Windowed,
+                custom_shaders: CustomShaders::load(),
             },
             Task::batch(commands),
         )
@@ -244,7 +247,7 @@ impl App {
     fn refresh(&mut self, context: media::RefreshContext) {
         self.media.prune(&self.all_sources());
         for (_id, grid) in self.grids.iter_mut() {
-            grid.refresh(&mut self.media, &self.config.playback, context);
+            grid.refresh(&mut self.media, &self.config.playback, context, &self.custom_shaders);
         }
     }
 
@@ -291,7 +294,12 @@ impl App {
         self.save_config();
 
         for (_grid_id, grid) in self.grids.iter_mut() {
-            grid.update_all_players(player::Event::SetPause(paused), &mut self.media, &self.config.playback);
+            grid.update_all_players(
+                player::Event::SetPause(paused),
+                &mut self.media,
+                &self.config.playback,
+                &self.custom_shaders,
+            );
         }
     }
 
@@ -355,7 +363,12 @@ impl App {
         self.save_config();
 
         for (_grid_id, grid) in self.grids.iter_mut() {
-            grid.update_all_players(player::Event::SetMute(muted), &mut self.media, &self.config.playback);
+            grid.update_all_players(
+                player::Event::SetMute(muted),
+                &mut self.media,
+                &self.config.playback,
+                &self.custom_shaders,
+            );
         }
     }
 
@@ -364,7 +377,12 @@ impl App {
         self.save_config();
 
         for (_grid_id, grid) in self.grids.iter_mut() {
-            grid.update_all_players(player::Event::SetVolume(volume), &mut self.media, &self.config.playback);
+            grid.update_all_players(
+                player::Event::SetVolume(volume),
+                &mut self.media,
+                &self.config.playback,
+                &self.custom_shaders,
+            );
         }
     }
 
@@ -639,7 +657,12 @@ impl App {
 
                 // If we don't pause first, you may still hear the videos for a moment after the app closes.
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(player::Event::SetPause(true), &mut self.media, &self.config.playback);
+                    grid.update_all_players(
+                        player::Event::SetPause(true),
+                        &mut self.media,
+                        &self.config.playback,
+                        &self.custom_shaders,
+                    );
                 }
                 std::process::exit(0)
             }
@@ -648,7 +671,7 @@ impl App {
                 self.last_tick = instant;
 
                 for (_id, grid) in self.grids.iter_mut() {
-                    grid.tick(elapsed, &mut self.media, &self.config.playback);
+                    grid.tick(elapsed, &mut self.media, &self.config.playback, &self.custom_shaders);
                 }
                 Task::none()
             }
@@ -743,7 +766,7 @@ impl App {
                     config::Event::VisualizerMode(value) => {
                         self.config.playback.visualizer.mode = value;
                         for (_id, grid) in self.grids.iter_mut() {
-                            grid.sync_visualizers(&self.config.playback.visualizer);
+                            grid.sync_visualizers(&self.config.playback.visualizer, &self.custom_shaders);
                         }
                     }
                     config::Event::VisualizerShaderEnabled(shader, enabled) => {
@@ -753,7 +776,7 @@ impl App {
                             self.config.playback.visualizer.disabled_shaders.insert(shader);
                         }
                         for (_id, grid) in self.grids.iter_mut() {
-                            grid.sync_visualizers(&self.config.playback.visualizer);
+                            grid.sync_visualizers(&self.config.playback.visualizer, &self.custom_shaders);
                         }
                     }
                     config::Event::VisualizerTheme(value) => {
@@ -1065,14 +1088,24 @@ impl App {
                 };
 
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(event.clone(), &mut self.media, &self.config.playback);
+                    grid.update_all_players(
+                        event.clone(),
+                        &mut self.media,
+                        &self.config.playback,
+                        &self.custom_shaders,
+                    );
                 }
 
                 Task::none()
             }
             Message::Step(step) => {
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(player::Event::Step(step), &mut self.media, &self.config.playback);
+                    grid.update_all_players(
+                        player::Event::Step(step),
+                        &mut self.media,
+                        &self.config.playback,
+                        &self.custom_shaders,
+                    );
                 }
                 Task::none()
             }
@@ -1089,6 +1122,7 @@ impl App {
                     grid::Event::Player { player_id, event },
                     &mut self.media,
                     &self.config.playback,
+                    &self.custom_shaders,
                 ) {
                     self.handle_grid_update(update, grid_id);
                 }
@@ -1108,7 +1142,7 @@ impl App {
                                     Change::Same => {}
                                     Change::Different => {
                                         self.playlist_dirty = true;
-                                        grid.sync_visualizers(&self.config.playback.visualizer);
+                                        grid.sync_visualizers(&self.config.playback.visualizer, &self.custom_shaders);
                                     }
                                 }
                             }
@@ -1117,7 +1151,12 @@ impl App {
                         }
                         modal::Update::PlayMedia { grid_id, media } => {
                             if let Some(grid) = self.grids.get_mut(grid_id) {
-                                grid.add_player_with_media(media, &mut self.media, &self.config.playback);
+                                grid.add_player_with_media(
+                                    media,
+                                    &mut self.media,
+                                    &self.config.playback,
+                                    &self.custom_shaders,
+                                );
                                 self.playlist_dirty = true;
                             }
                         }
@@ -1211,13 +1250,23 @@ impl App {
             }
             Message::WindowFocused => {
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(player::Event::WindowFocused, &mut self.media, &self.config.playback);
+                    grid.update_all_players(
+                        player::Event::WindowFocused,
+                        &mut self.media,
+                        &self.config.playback,
+                        &self.custom_shaders,
+                    );
                 }
                 Task::none()
             }
             Message::WindowUnfocused => {
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(player::Event::WindowUnfocused, &mut self.media, &self.config.playback);
+                    grid.update_all_players(
+                        player::Event::WindowUnfocused,
+                        &mut self.media,
+                        &self.config.playback,
+                        &self.custom_shaders,
+                    );
                 }
                 Task::none()
             }
@@ -1279,7 +1328,7 @@ impl App {
                             return Task::none();
                         };
 
-                        match grid.add_player(&mut self.media, &self.config.playback) {
+                        match grid.add_player(&mut self.media, &self.config.playback, &self.custom_shaders) {
                             Ok(_) => {
                                 self.playlist_dirty = true;
                             }
@@ -1321,6 +1370,7 @@ impl App {
                                 player::Event::SetMute(muted),
                                 &mut self.media,
                                 &self.config.playback,
+                                &self.custom_shaders,
                             );
 
                             self.update_playback();
@@ -1332,6 +1382,7 @@ impl App {
                                 player::Event::SetPause(paused),
                                 &mut self.media,
                                 &self.config.playback,
+                                &self.custom_shaders,
                             );
 
                             self.update_playback();
@@ -1345,7 +1396,12 @@ impl App {
                         };
 
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(event.clone(), &mut self.media, &self.config.playback);
+                            grid.update_all_players(
+                                event.clone(),
+                                &mut self.media,
+                                &self.config.playback,
+                                &self.custom_shaders,
+                            );
 
                             for category in grid.categories() {
                                 self.synchronize_players(grid_id, category, event.clone());
@@ -1356,7 +1412,12 @@ impl App {
                         let event = player::Event::Step(step);
 
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(event.clone(), &mut self.media, &self.config.playback);
+                            grid.update_all_players(
+                                event.clone(),
+                                &mut self.media,
+                                &self.config.playback,
+                                &self.custom_shaders,
+                            );
 
                             for category in grid.categories() {
                                 self.synchronize_players(grid_id, category, event.clone());
@@ -1365,7 +1426,12 @@ impl App {
                     }
                     PaneEvent::Refresh { grid_id } => {
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(player::Event::Refresh, &mut self.media, &self.config.playback);
+                            grid.update_all_players(
+                                player::Event::Refresh,
+                                &mut self.media,
+                                &self.config.playback,
+                                &self.custom_shaders,
+                            );
                         }
                     }
                 }
@@ -1487,6 +1553,39 @@ impl App {
             Message::Menu { message } => {
                 self.viewing_menu = false;
                 self.update(*message)
+            }
+            Message::ReloadCustomShaders => {
+                self.custom_shaders.reload();
+                for (_id, grid) in self.grids.iter_mut() {
+                    grid.sync_visualizers(&self.config.playback.visualizer, &self.custom_shaders);
+                }
+                Task::none()
+            }
+            Message::OpenCustomShadersDir => {
+                let dir = CustomShaders::dir();
+                if let Ok(std_dir) = dir.as_std_path_buf()
+                    && let Err(e) = std::fs::create_dir_all(&std_dir)
+                {
+                    log::error!("Unable to create custom shaders directory '{}': {e}", std_dir.display());
+                    self.show_error(Error::UnableToOpenPath(dir));
+                    return Task::none();
+                }
+
+                let dir2 = dir.clone();
+                Task::future(async move {
+                    let result = async { opener::open(dir.resolve()) }.await;
+                    match result {
+                        Ok(_) => Message::Ignore,
+                        Err(e) => {
+                            log::error!(
+                                "Unable to open custom shaders directory: `{}` - {:?}",
+                                dir2.resolve(),
+                                e
+                            );
+                            Message::OpenPathFailure { path: dir2 }
+                        }
+                    }
+                })
             }
         }
     }
@@ -1663,6 +1762,7 @@ impl App {
                         &self.config.view,
                         &self.config.playback.visualizer,
                         &self.theme,
+                        &self.custom_shaders,
                     ))
                     .padding(self.config.view.grid_padding as u16)
                     .class(style::Container::PlayerGroup { selected }),
@@ -1734,6 +1834,7 @@ impl App {
                             .grid_id()
                             .and_then(|grid_id| self.grids.get(grid_id).map(|grid| grid.active_media()))
                             .unwrap_or_default(),
+                        &self.custom_shaders,
                     )
                 }));
 

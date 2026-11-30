@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, num::NonZeroUsize};
 use crate::{
     lang::{self, Language},
     prelude::{Error, StrictPath, app_dir},
-    resource::{ResourceFile, SaveableResourceFile},
+    resource::{ResourceFile, SaveableResourceFile, shader::CustomShaders},
 };
 
 #[derive(Debug, Clone)]
@@ -207,68 +207,82 @@ pub struct Visualizer {
 }
 
 impl Visualizer {
-    pub fn is_shader_enabled(&self, shader: Shader) -> bool {
-        !self.disabled_shaders.contains(&shader)
+    pub fn is_shader_enabled(&self, shader: &Shader) -> bool {
+        !self.disabled_shaders.contains(shader)
     }
 
-    /// Returns all enabled shaders. Empty if the user disabled every shader.
-    pub fn enabled_shaders(&self) -> Vec<Shader> {
-        Shader::ALL
-            .iter()
-            .copied()
-            .filter(|s| self.is_shader_enabled(*s))
+    fn is_shader_available(shader: &Shader, custom: &CustomShaders) -> bool {
+        match shader {
+            Shader::Custom(name) => custom.contains(name),
+            _ => true,
+        }
+    }
+
+    /// Returns all enabled, currently available shaders (built-ins + loaded custom shaders).
+    pub fn enabled_shaders(&self, custom: &CustomShaders) -> Vec<Shader> {
+        custom
+            .all_shaders()
+            .into_iter()
+            .filter(|s| self.is_shader_enabled(s))
             .collect()
     }
 
     /// Picks a shader for a player or track based on the resolved mode.
-    pub fn pick_shader(&self, mode: VisualizerMode, seed: f32) -> Option<Shader> {
+    pub fn pick_shader(&self, mode: &VisualizerMode, seed: f32, custom: &CustomShaders) -> Option<Shader> {
         match mode {
             VisualizerMode::Off => None,
-            VisualizerMode::Fixed(fixed) => Some(fixed),
-            VisualizerMode::Random => self.pick_random(),
-            VisualizerMode::Deterministic => self.pick_deterministic(seed),
+            VisualizerMode::Fixed(fixed) => Self::is_shader_available(fixed, custom).then(|| fixed.clone()),
+            VisualizerMode::Random => self.pick_random(custom),
+            VisualizerMode::Deterministic => self.pick_deterministic(seed, custom),
         }
     }
 
-    /// Reconciles an existing player's shader after settings change.
+    /// Reconciles an existing player's shader after settings or custom shaders change.
     /// Keeps the current shader when it is still valid and enabled under random mode,
-    /// and switches immediately if it was disabled or the mode changed.
-    pub fn reconcile_shader(&self, mode: VisualizerMode, seed: f32, current: Option<Shader>) -> Option<Shader> {
+    /// and switches immediately if it was disabled, removed, or the mode changed.
+    pub fn reconcile_shader(
+        &self,
+        mode: &VisualizerMode,
+        seed: f32,
+        current: Option<&Shader>,
+        custom: &CustomShaders,
+    ) -> Option<Shader> {
         match mode {
             VisualizerMode::Off => None,
-            VisualizerMode::Fixed(fixed) => Some(fixed),
+            VisualizerMode::Fixed(fixed) => Self::is_shader_available(fixed, custom).then(|| fixed.clone()),
             VisualizerMode::Random => match current {
-                Some(shader) if self.is_shader_enabled(shader) => Some(shader),
-                _ => self.pick_random(),
+                Some(shader) if Self::is_shader_available(shader, custom) && self.is_shader_enabled(shader) => {
+                    Some(shader.clone())
+                }
+                _ => self.pick_random(custom),
             },
-            VisualizerMode::Deterministic => self.pick_deterministic(seed),
+            VisualizerMode::Deterministic => self.pick_deterministic(seed, custom),
         }
     }
 
-    fn pick_random(&self) -> Option<Shader> {
+    fn pick_random(&self, custom: &CustomShaders) -> Option<Shader> {
         use rand::RngExt;
-        let pool = self.enabled_shaders();
+        let pool = self.enabled_shaders(custom);
         if pool.is_empty() {
             return None;
         }
         let idx = rand::rng().random_range(0..pool.len());
-        Some(pool[idx])
+        Some(pool[idx].clone())
     }
 
-    fn pick_deterministic(&self, seed: f32) -> Option<Shader> {
-        let pool = self.enabled_shaders();
+    fn pick_deterministic(&self, seed: f32, custom: &CustomShaders) -> Option<Shader> {
+        let pool = self.enabled_shaders(custom);
         if pool.is_empty() {
             return None;
         }
         let idx = ((seed.clamp(0.0, 0.999_999) * pool.len() as f32) as usize) % pool.len();
-        Some(pool[idx])
+        Some(pool[idx].clone())
     }
 }
 
 /// An individual audio visualizer shader.
 #[derive(
     Clone,
-    Copy,
     Debug,
     Default,
     PartialEq,
@@ -292,6 +306,7 @@ pub enum Shader {
     ShimmerLattice,
     TectonicMosaic,
     WavePool,
+    Custom(String),
 }
 
 impl Shader {
@@ -307,17 +322,22 @@ impl Shader {
         Self::WavePool,
     ];
 
-    pub fn label(&self) -> &'static str {
+    pub fn is_custom(&self) -> bool {
+        matches!(self, Self::Custom(_))
+    }
+
+    pub fn label(&self) -> &str {
         match self {
-            Self::ChladniPlate => "chladni_resonance_plate",
+            Self::ChladniPlate => "chladni_plate",
             Self::ChromagramAstrolabe => "chromagram_astrolabe",
             Self::LiquidMarbling => "liquid_marbling",
             Self::PhosphorVectorscope => "phosphor_vectorscope",
-            Self::PillarSpectrum => "pillar_eq",
+            Self::PillarSpectrum => "pillar_spectrum",
             Self::RidgelineTerrain => "ridgeline_terrain",
-            Self::ShimmerLattice => "harmonic_lattice",
+            Self::ShimmerLattice => "shimmer_lattice",
             Self::TectonicMosaic => "tectonic_mosaic",
-            Self::WavePool => "acoustic_wave_pool",
+            Self::WavePool => "wave_pool",
+            Self::Custom(name) => name.as_str(),
         }
     }
 }
@@ -334,12 +354,13 @@ impl ToString for Shader {
             Self::ShimmerLattice => lang::thing::shader::shimmer_lattice(),
             Self::TectonicMosaic => lang::thing::shader::tectonic_mosaic(),
             Self::WavePool => lang::thing::shader::wave_pool(),
+            Self::Custom(name) => name.to_string(),
         }
     }
 }
 
 /// How the visualizer chooses which shader to run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualizerMode {
     Off,
@@ -357,10 +378,10 @@ impl VisualizerMode {
         Self::Deterministic,
     ];
 
-    pub fn normalized(self) -> Self {
+    pub fn normalized(&self) -> Self {
         match self {
             Self::Fixed(_) => Self::Fixed(Shader::default()),
-            other => other,
+            other => other.clone(),
         }
     }
 }
@@ -410,6 +431,7 @@ mod tests {
                       fixed: pillar_spectrum
                     disabled_shaders:
                       - liquid_marbling
+                      - custom: my_shader
                     theme: dark
             "#,
         )
@@ -438,7 +460,10 @@ mod tests {
                     synchronized: true,
                     visualizer: Visualizer {
                         mode: VisualizerMode::Fixed(Shader::PillarSpectrum),
-                        disabled_shaders: BTreeSet::from([Shader::LiquidMarbling]),
+                        disabled_shaders: BTreeSet::from([
+                            Shader::LiquidMarbling,
+                            Shader::Custom("my_shader".to_string()),
+                        ]),
                         theme: Some(Theme::Dark),
                     },
                 },

@@ -1,7 +1,8 @@
 ## Unreleased
 
 * Added:
-  * Visualizers for audio files, including 9 built-in shaders.
+  * Visualizers for audio files, including 9 built-in shaders
+    and support to provide your own custom shaders in WGSL.
 
 ## v0.6.0 (2026-11-21)
 
