@@ -1,4 +1,4 @@
-// @vis: particles
+// @vis particles
 // Chladni Plate
 // 200,000 discrete sand grains filling the full viewport over an anodized plate.
 // Fast 2-frame RMS freezes the sand cleanly on brief musical breaks.

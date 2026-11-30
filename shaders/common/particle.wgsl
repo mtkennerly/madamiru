@@ -1,4 +1,4 @@
-// Particle system (opt-in via `// @vis: particles` on its own line).
+// Particle system (opt-in via `// @vis particles` on its own line).
 // Unlocks:
 // - `vis_particle_frame_counter`: per-frame counter uniform (independent of `history_frame`).
 // - `vis_particles`: persistent read-write buffer (xy = Y-down clip pos in [-1, 1]^2, zw = state).

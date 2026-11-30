@@ -1,14 +1,36 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
+    lang,
     prelude::{StrictPath, app_dir},
     resource::config::Shader,
 };
 
+const DIRECTIVE_PREFIX: &str = "// @vis";
+
+#[derive(Clone, Debug)]
+struct CustomShader {
+    display_name: Option<String>,
+    source: Arc<str>,
+}
+
+fn parse_display_name(source: &str) -> Option<String> {
+    source.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix(DIRECTIVE_PREFIX)?;
+        let (key, value) = rest.trim().split_once(':')?;
+        if key.trim() == "name" {
+            let title = value.trim();
+            (!title.is_empty()).then(|| title.to_string())
+        } else {
+            None
+        }
+    })
+}
+
 /// Registry of user-supplied `.wgsl` shaders loaded from `<config_dir>/shaders/`.
 #[derive(Clone, Debug, Default)]
 pub struct CustomShaders {
-    sources: Arc<BTreeMap<String, Arc<str>>>,
+    entries: Arc<BTreeMap<String, CustomShader>>,
     generation: u64,
 }
 
@@ -53,7 +75,14 @@ impl CustomShaders {
                         }
                         match std::fs::read_to_string(&path) {
                             Ok(source) => {
-                                found.insert(name.to_string(), Arc::<str>::from(source));
+                                let display_name = parse_display_name(&source);
+                                found.insert(
+                                    name.to_string(),
+                                    CustomShader {
+                                        display_name,
+                                        source: Arc::<str>::from(source),
+                                    },
+                                );
                             }
                             Err(e) => {
                                 log::warn!("Unable to read custom shader '{}': {e}", path.display());
@@ -67,7 +96,7 @@ impl CustomShaders {
             }
         }
 
-        self.sources = Arc::new(found);
+        self.entries = Arc::new(found);
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -76,19 +105,39 @@ impl CustomShaders {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.sources.is_empty()
+        self.entries.is_empty()
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.sources.contains_key(name)
+        self.entries.contains_key(name)
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<str>> {
-        self.sources.get(name).cloned()
+        self.entries.get(name).map(|entry| entry.source.clone())
+    }
+
+    /// Plain display name (uses `// @vis name:` if present, otherwise the file stem).
+    pub fn display_name(&self, shader: &Shader) -> String {
+        match shader {
+            Shader::Custom(stem) => self
+                .entries
+                .get(stem)
+                .and_then(|entry| entry.display_name.clone())
+                .unwrap_or_else(|| stem.clone()),
+            builtin => builtin.to_string(),
+        }
+    }
+
+    /// Display name with a `(Custom)` tag for flat lists and tooltips.
+    pub fn display_name_tagged(&self, shader: &Shader) -> String {
+        match shader {
+            Shader::Custom(_) => format!("{} ({})", self.display_name(shader), lang::state::custom()),
+            builtin => builtin.to_string(),
+        }
     }
 
     pub fn shaders(&self) -> Vec<Shader> {
-        self.sources.keys().cloned().map(Shader::Custom).collect()
+        self.entries.keys().cloned().map(Shader::Custom).collect()
     }
 
     /// All built-in shaders followed by all loaded custom shaders.
@@ -96,7 +145,7 @@ impl CustomShaders {
         Shader::ALL
             .iter()
             .cloned()
-            .chain(self.sources.keys().cloned().map(Shader::Custom))
+            .chain(self.entries.keys().cloned().map(Shader::Custom))
             .collect()
     }
 }

@@ -19,7 +19,7 @@ const SHADER_HEADER: &str = include_str!("../../../../shaders/common/header.wgsl
 const PARTICLE_HEADER: &str = include_str!("../../../../shaders/common/particle.wgsl");
 const PARTICLE_COUNT: u32 = 200_000;
 const PARTICLE_WORKGROUP_SIZE: u32 = 64;
-const PARTICLE_FLAG: &str = "// @vis: particles";
+const PARTICLE_FLAG: &str = "// @vis particles";
 const FEEDBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 const BINS: usize = 64;

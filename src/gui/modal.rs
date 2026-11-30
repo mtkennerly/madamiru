@@ -60,6 +60,41 @@ impl<T: ToString> ToString for OverrideChoice<T> {
 }
 
 #[derive(Debug, Clone)]
+struct ShaderChoice {
+    shader: Shader,
+    label: String,
+}
+
+impl PartialEq for ShaderChoice {
+    fn eq(&self, other: &Self) -> bool {
+        self.shader == other.shader
+    }
+}
+
+impl Eq for ShaderChoice {}
+
+impl ToString for ShaderChoice {
+    fn to_string(&self) -> String {
+        self.label.clone()
+    }
+}
+
+impl ShaderChoice {
+    fn new(shader: Shader, custom_shaders: &CustomShaders) -> Self {
+        let label = custom_shaders.display_name_tagged(&shader);
+        Self { shader, label }
+    }
+
+    fn all(custom_shaders: &CustomShaders) -> Vec<Self> {
+        custom_shaders
+            .all_shaders()
+            .into_iter()
+            .map(|s| Self::new(s, custom_shaders))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum Event {
     EditedSource { action: EditAction },
     EditedSourceKind { index: usize, kind: media::SourceKind },
@@ -266,11 +301,13 @@ impl Modal {
                             .align_y(Alignment::Center)
                             .spacing(20)
                             .push(text(lang::field(&lang::thing::shader())))
-                            .push(pick_list(custom_shaders.all_shaders(), Some(fixed.clone()), |value| {
-                                Message::Config {
-                                    event: config::Event::VisualizerMode(VisualizerMode::Fixed(value)),
-                                }
-                            })),
+                            .push(pick_list(
+                                ShaderChoice::all(custom_shaders),
+                                Some(ShaderChoice::new(fixed.clone(), custom_shaders)),
+                                |choice| Message::Config {
+                                    event: config::Event::VisualizerMode(VisualizerMode::Fixed(choice.shader)),
+                                },
+                            )),
                     );
                 }
 
@@ -312,7 +349,7 @@ impl Modal {
                         for shader in custom_shaders.shaders() {
                             let s = shader.clone();
                             vis_col = vis_col.push(checkbox(
-                                s.label().to_string(),
+                                custom_shaders.display_name(&s),
                                 config.playback.visualizer.is_shader_enabled(&s),
                                 move |enabled| Message::Config {
                                     event: config::Event::VisualizerShaderEnabled(s.clone(), enabled),
@@ -685,13 +722,15 @@ impl Modal {
                             .align_y(Alignment::Center)
                             .spacing(20)
                             .push(text(lang::field(&lang::thing::shader())))
-                            .push(pick_list(custom_shaders.all_shaders(), Some(fixed.clone()), |shader| {
-                                Message::Modal {
+                            .push(pick_list(
+                                ShaderChoice::all(custom_shaders),
+                                Some(ShaderChoice::new(fixed.clone(), custom_shaders)),
+                                |choice| Message::Modal {
                                     event: Event::EditedGridVisualizerMode {
-                                        mode: Some(VisualizerMode::Fixed(shader)),
+                                        mode: Some(VisualizerMode::Fixed(choice.shader)),
                                     },
-                                }
-                            })),
+                                },
+                            )),
                     );
                 }
 

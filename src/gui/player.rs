@@ -2202,7 +2202,7 @@ impl Player {
                     "{} {}",
                     lang::field(&lang::thing::shader()),
                     match effective_shader {
-                        Some(s) => s.to_string(),
+                        Some(s) => custom_shaders.display_name_tagged(s),
                         None => lang::state::off(),
                     }
                 );
@@ -2211,15 +2211,15 @@ impl Player {
                     let mut items = Column::new().spacing(0).padding(4);
 
                     let make_item = |choice: PlayerShaderChoice| {
-                        let next = match &choice {
-                            PlayerShaderChoice::Auto => None,
-                            PlayerShaderChoice::Shader(s) => Some(s.clone()),
+                        let (label, next) = match &choice {
+                            PlayerShaderChoice::Auto => (lang::state::auto(), None),
+                            PlayerShaderChoice::Shader(s) => (custom_shaders.display_name(s), Some(s.clone())),
                         };
                         let is_active = *shader_override == next;
                         let item = if is_active {
-                            button::primary(choice.to_string())
+                            button::primary(label)
                         } else {
-                            button::bare(choice.to_string())
+                            button::bare(label)
                         };
                         item.width(Length::Fill)
                             .on_press(Message::Player {
