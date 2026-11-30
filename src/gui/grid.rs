@@ -19,7 +19,7 @@ use crate::{
     prelude::Change,
     resource::{
         config::{self, Playback},
-        playlist::{ContentFit, Orientation, OrientationLimit},
+        playlist::{ContentFit, Orientation, OrientationLimit, VisualizerOverride},
     },
 };
 
@@ -53,6 +53,7 @@ pub struct Settings {
     pub content_fit: ContentFit,
     pub orientation: Orientation,
     pub orientation_limit: OrientationLimit,
+    pub visualizer: VisualizerOverride,
 }
 
 impl Settings {
@@ -74,6 +75,7 @@ pub struct Grid {
     content_fit: ContentFit,
     orientation: Orientation,
     orientation_limit: OrientationLimit,
+    visualizer: VisualizerOverride,
 }
 
 impl Grid {
@@ -90,6 +92,7 @@ impl Grid {
             content_fit: settings.content_fit,
             orientation: settings.orientation,
             orientation_limit: settings.orientation_limit,
+            visualizer: settings.visualizer.clone(),
         }
     }
 
@@ -100,6 +103,7 @@ impl Grid {
             content_fit: settings.content_fit,
             orientation: settings.orientation,
             orientation_limit: settings.orientation_limit,
+            visualizer: settings.visualizer.clone(),
         }
     }
 
@@ -107,6 +111,16 @@ impl Grid {
         playback
             .with_paused_maybe(self.all_paused())
             .with_muted_maybe(self.all_muted())
+            .with_visualizer_mode(self.visualizer.effective_mode(&playback.visualizer))
+    }
+
+    pub fn sync_visualizers(&mut self, vis_config: &config::Visualizer) {
+        let mode = self.visualizer.effective_mode(vis_config);
+        for player in &mut self.players {
+            let prev = player.current_shader();
+            let picked = vis_config.reconcile_shader(mode, player.track_seed(), prev);
+            player.set_shader(picked);
+        }
     }
 
     pub fn is_idle(&self) -> bool {
@@ -133,21 +147,21 @@ impl Grid {
                     player::Update::Step { .. } => {}
                     player::Update::EndOfStream => {
                         let media = collection.one_new(&self.sources, self.active_media());
-                        let player = &mut self.players[index];
 
                         match media {
                             Some(media) => {
-                                if player.swap_media(&media, &playback).is_err() {
+                                if self.players[index].swap_media(&media, &playback).is_err() {
                                     collection.mark_error(&media);
                                 }
                             }
                             None => {
-                                player.restart();
+                                self.players[index].restart();
                             }
                         }
                     }
                     player::Update::Refresh => {}
                     player::Update::Close => {}
+                    player::Update::ShaderOverrideCleared => {}
                 }
             }
         }
@@ -210,6 +224,7 @@ impl Grid {
             content_fit: self.content_fit,
             orientation: self.orientation,
             orientation_limit: self.orientation_limit,
+            visualizer: self.visualizer.clone(),
         }
     }
 
@@ -228,12 +243,14 @@ impl Grid {
             content_fit,
             orientation,
             orientation_limit,
+            visualizer,
         } = settings;
 
         self.sources = sources;
         self.content_fit = content_fit;
         self.orientation = orientation;
         self.orientation_limit = orientation_limit;
+        self.visualizer = visualizer;
 
         Change::Different
     }
@@ -433,6 +450,15 @@ impl Grid {
                             self.remove(player_id);
                             Some(Update::PlayerClosed)
                         }
+                        player::Update::ShaderOverrideCleared => {
+                            let picked = playback.visualizer.reconcile_shader(
+                                playback.visualizer.mode,
+                                player.track_seed(),
+                                player.current_shader(),
+                            );
+                            player.set_shader(picked);
+                            None
+                        }
                     },
                     None => None,
                 }
@@ -493,10 +519,13 @@ impl Grid {
         obscured: bool,
         dragging_file: bool,
         view_config: &config::View,
+        vis_config: &config::Visualizer,
+        theme: &style::Theme,
     ) -> Element {
         let obscured = obscured || dragging_file;
         let spacing = view_config.media_padding as u32;
         let padding = view_config.media_padding as u16;
+        let vis_theme = self.visualizer.effective_theme(vis_config);
 
         let mut row = Row::new().spacing(spacing);
         let mut column = Column::new().spacing(spacing);
@@ -515,6 +544,8 @@ impl Grid {
                 selected || selected_player,
                 obscured,
                 self.content_fit,
+                theme,
+                vis_theme,
             ))
             .padding(padding)
             .class(style::Container::Player {

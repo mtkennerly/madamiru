@@ -23,7 +23,7 @@ use crate::{
     path::StrictPath,
     prelude::Error,
     resource::{
-        config::{self, Config, Theme},
+        config::{self, Config, Shader, Theme, VisualizerMode},
         playlist,
     },
 };
@@ -38,6 +38,26 @@ pub fn scroll_down() -> Task<Message> {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OverrideChoice<T>(Option<T>);
+
+impl<T: Copy> OverrideChoice<T> {
+    fn all(items: &[T]) -> Vec<Self> {
+        std::iter::once(Self(None))
+            .chain(items.iter().copied().map(|x| Self(Some(x))))
+            .collect()
+    }
+}
+
+impl<T: ToString> ToString for OverrideChoice<T> {
+    fn to_string(&self) -> String {
+        match &self.0 {
+            Some(value) => value.to_string(),
+            None => lang::state::auto(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     EditedSource { action: EditAction },
@@ -47,6 +67,8 @@ pub enum Event {
     EditedGridOrientation { orientation: playlist::Orientation },
     EditedGridOrientationLimitKind { fixed: bool },
     EditedGridOrientationLimit { raw_limit: String },
+    EditedGridVisualizerMode { mode: Option<VisualizerMode> },
+    EditedGridVisualizerTheme { theme: Option<Theme> },
     Save,
     PlayMedia(Media),
 }
@@ -158,6 +180,7 @@ impl Modal {
                     .spacing(20)
                     .push(GridTab::Sources.view(*tab))
                     .push(GridTab::Layout.view(*tab))
+                    .push(GridTab::Visualizer.view(*tab))
                     .into(),
             ),
             Self::GridMedia { .. } => None,
@@ -204,6 +227,64 @@ impl Modal {
 
         match self {
             Self::Settings => {
+                let vis_mode = config.playback.visualizer.mode;
+                let mut vis_col = Column::new()
+                    .spacing(10)
+                    .push(text(lang::field(&lang::thing::visualizer())))
+                    .push(
+                        Row::new()
+                            .align_y(Alignment::Center)
+                            .spacing(20)
+                            .push(text(lang::field(&lang::thing::mode())))
+                            .push(pick_list(VisualizerMode::ALL, Some(vis_mode.normalized()), |value| {
+                                Message::Config {
+                                    event: config::Event::VisualizerMode(value),
+                                }
+                            })),
+                    );
+
+                if let VisualizerMode::Fixed(fixed) = vis_mode {
+                    vis_col = vis_col.push(
+                        Row::new()
+                            .align_y(Alignment::Center)
+                            .spacing(20)
+                            .push(text(lang::field(&lang::thing::shader())))
+                            .push(pick_list(Shader::ALL, Some(fixed), |value| Message::Config {
+                                event: config::Event::VisualizerMode(VisualizerMode::Fixed(value)),
+                            })),
+                    );
+                }
+
+                if vis_mode != VisualizerMode::Off {
+                    vis_col = vis_col.push(
+                        Row::new()
+                            .align_y(Alignment::Center)
+                            .spacing(20)
+                            .push(text(lang::field(&lang::thing::theme())))
+                            .push(pick_list(
+                                OverrideChoice::all(Theme::ALL),
+                                Some(OverrideChoice(config.playback.visualizer.theme)),
+                                |choice| Message::Config {
+                                    event: config::Event::VisualizerTheme(choice.0),
+                                },
+                            )),
+                    );
+                }
+
+                if matches!(vis_mode, VisualizerMode::Random | VisualizerMode::Deterministic) {
+                    vis_col = vis_col.push(text(lang::field(&lang::thing::shaders())));
+
+                    for &shader in Shader::ALL {
+                        vis_col = vis_col.push(checkbox(
+                            shader.to_string(),
+                            config.playback.visualizer.is_shader_enabled(shader),
+                            move |enabled| Message::Config {
+                                event: config::Event::VisualizerShaderEnabled(shader, enabled),
+                            },
+                        ));
+                    }
+                }
+
                 col = col
                     .push(text(lang::field(&lang::thing::application())))
                     .push(
@@ -348,36 +429,43 @@ impl Modal {
                     .push(text(lang::field(&lang::thing::audio())))
                     .push(
                         Container::new(
-                            Column::new().spacing(10).padding(10).push(
-                                Row::new()
-                                    .spacing(10)
-                                    .align_y(alignment::Vertical::Center)
-                                    .push(
-                                        button::icon(if config.playback.muted {
-                                            Icon::Mute
-                                        } else {
-                                            Icon::VolumeHigh
-                                        })
-                                        .on_press(Message::SetMute(!config.playback.muted))
-                                        .tooltip(if config.playback.muted {
-                                            lang::action::unmute()
-                                        } else {
-                                            lang::action::mute()
-                                        }),
-                                    )
-                                    .push(
-                                        iced::widget::slider(0.01..=1.0, config.playback.volume, |volume| {
-                                            Message::SetVolume { volume }
-                                        })
-                                        .step(0.01_f32)
-                                        .width(150),
-                                    )
-                                    .push(
-                                        text(format!("{:.0}%", config.playback.volume * 100.0))
-                                            .width(50)
-                                            .align_x(alignment::Horizontal::Center),
-                                    ),
-                            ),
+                            Column::new()
+                                .spacing(10)
+                                .padding(10)
+                                .push(
+                                    Row::new()
+                                        .spacing(10)
+                                        .align_y(alignment::Vertical::Center)
+                                        .push(
+                                            button::icon(if config.playback.muted {
+                                                Icon::Mute
+                                            } else {
+                                                Icon::VolumeHigh
+                                            })
+                                            .on_press(Message::SetMute(!config.playback.muted))
+                                            .tooltip(
+                                                if config.playback.muted {
+                                                    lang::action::unmute()
+                                                } else {
+                                                    lang::action::mute()
+                                                },
+                                            ),
+                                        )
+                                        .push(
+                                            iced::widget::slider(0.01..=1.0, config.playback.volume, |volume| {
+                                                Message::SetVolume { volume }
+                                            })
+                                            .step(0.01_f32)
+                                            .width(150),
+                                        )
+                                        .push(
+                                            text(format!("{:.0}%", config.playback.volume * 100.0))
+                                                .width(50)
+                                                .align_x(alignment::Horizontal::Center),
+                                        ),
+                                )
+                                .push(Container::new(rule::horizontal(1)).width(275))
+                                .push(vis_col),
                         )
                         .class(style::Container::Control),
                     )
@@ -530,6 +618,57 @@ impl Modal {
                                 },
                             )),
                     );
+            }
+            Self::GridSettings {
+                tab: GridTab::Visualizer,
+                settings,
+                ..
+            } => {
+                let effective_mode = settings.visualizer.effective_mode(&config.playback.visualizer);
+
+                col = col.push(
+                    Row::new()
+                        .align_y(Alignment::Center)
+                        .spacing(20)
+                        .push(text(lang::field(&lang::thing::mode())))
+                        .push(pick_list(
+                            OverrideChoice::all(VisualizerMode::ALL),
+                            Some(OverrideChoice(settings.visualizer.mode.map(VisualizerMode::normalized))),
+                            |choice| Message::Modal {
+                                event: Event::EditedGridVisualizerMode { mode: choice.0 },
+                            },
+                        )),
+                );
+
+                if let Some(VisualizerMode::Fixed(fixed)) = settings.visualizer.mode {
+                    col = col.push(
+                        Row::new()
+                            .align_y(Alignment::Center)
+                            .spacing(20)
+                            .push(text(lang::field(&lang::thing::shader())))
+                            .push(pick_list(Shader::ALL, Some(fixed), |shader| Message::Modal {
+                                event: Event::EditedGridVisualizerMode {
+                                    mode: Some(VisualizerMode::Fixed(shader)),
+                                },
+                            })),
+                    );
+                }
+
+                if effective_mode != VisualizerMode::Off {
+                    col = col.push(
+                        Row::new()
+                            .align_y(Alignment::Center)
+                            .spacing(20)
+                            .push(text(lang::field(&lang::thing::theme())))
+                            .push(pick_list(
+                                OverrideChoice::all(Theme::ALL),
+                                Some(OverrideChoice(settings.visualizer.theme)),
+                                |choice| Message::Modal {
+                                    event: Event::EditedGridVisualizerTheme { theme: choice.0 },
+                                },
+                            )),
+                    );
+                }
             }
             Self::GridMedia { sources, .. } => {
                 col = col.spacing(2);
@@ -751,6 +890,14 @@ impl Modal {
                     }
                     None
                 }
+                Event::EditedGridVisualizerMode { mode } => {
+                    settings.visualizer.mode = mode;
+                    None
+                }
+                Event::EditedGridVisualizerTheme { theme } => {
+                    settings.visualizer.theme = theme;
+                    None
+                }
                 Event::Save => {
                     for index in (0..settings.sources.len()).rev() {
                         if settings.sources[index].is_empty() {
@@ -822,6 +969,7 @@ pub enum GridTab {
     #[default]
     Sources,
     Layout,
+    Visualizer,
 }
 
 impl GridTab {
@@ -829,6 +977,7 @@ impl GridTab {
         let label = match self {
             GridTab::Sources => lang::thing::sources(),
             GridTab::Layout => lang::thing::layout(),
+            GridTab::Visualizer => lang::thing::visualizer(),
         };
 
         Column::new()

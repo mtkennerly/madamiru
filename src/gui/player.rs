@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 
 use iced::{
     Alignment, Length, alignment, padding,
-    widget::{Image, Responsive, Svg, mouse_area, space},
+    widget::{Image, Responsive, Scrollable, Svg, mouse_area, space},
 };
 use iced_moving_picture::moving_picture;
 
@@ -19,13 +19,16 @@ use crate::{
         grid,
         icon::Icon,
         style,
-        widget::{Column, Container, Element, Row, Stack, text},
+        widget::{Column, Container, DropDown, Element, Row, Stack, text},
     },
     lang,
     media::{AnimatedImage, Media},
     path::StrictPath,
     prelude::{timestamp_hhmmss, timestamp_mmss},
-    resource::{config::Playback, playlist::ContentFit},
+    resource::{
+        config::{self, Playback, Shader},
+        playlist::ContentFit,
+    },
 };
 
 const IMAGE_STEP: Duration = Duration::from_secs(2);
@@ -35,6 +38,32 @@ const AUDIO_STEP: Duration = Duration::from_secs(10);
 const VIDEO_STEP: Duration = Duration::from_secs(10);
 #[cfg(feature = "video")]
 const VIDEO_SEEK_ACCURATE: bool = false;
+
+#[cfg(feature = "audio")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayerShaderChoice {
+    Auto,
+    Shader(Shader),
+}
+
+#[cfg(feature = "audio")]
+impl PlayerShaderChoice {
+    fn all() -> Vec<Self> {
+        std::iter::once(Self::Auto)
+            .chain(Shader::ALL.iter().copied().map(Self::Shader))
+            .collect()
+    }
+}
+
+#[cfg(feature = "audio")]
+impl ToString for PlayerShaderChoice {
+    fn to_string(&self) -> String {
+        match self {
+            Self::Auto => lang::state::auto(),
+            Self::Shader(shader) => shader.to_string(),
+        }
+    }
+}
 
 fn timestamps<'a>(current: Duration, total: Duration) -> Element<'a> {
     let current = current.as_secs();
@@ -166,6 +195,8 @@ pub enum Event {
     SetLoop(bool),
     SetMute(bool),
     SetVolume(f32),
+    SetShaderOverride(Option<Shader>),
+    ShowShaderMenu(Option<bool>),
     Seek(Duration),
     SeekRelative(f64),
     SeekStop,
@@ -200,6 +231,7 @@ pub enum Update {
     EndOfStream,
     Refresh,
     Close,
+    ShaderOverrideCleared,
 }
 
 impl Update {
@@ -287,6 +319,14 @@ pub enum Player {
         hovered: bool,
         need_play_on_focus: bool,
         finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        sample_buffer: Arc<std::sync::Mutex<audio::FftSampleBuffers>>,
+        spectrum: audio::fft::Spectrum,
+        fft_engine: Arc<std::sync::Mutex<audio::fft::FftEngine>>,
+        shader: Option<Shader>,
+        shader_override: Option<Shader>,
+        selecting_shader: bool,
+        visualizer_time: f32,
+        visualizer_dt: f32,
     },
     #[cfg(feature = "video")]
     Video {
@@ -384,18 +424,32 @@ impl Player {
             }
             #[cfg(feature = "audio")]
             Media::Audio { path } => match Self::load_audio(path, playback, Duration::from_millis(0)) {
-                Ok((stream, sink, duration, finished)) => Ok(Self::Audio {
-                    media: media.clone(),
-                    stream,
-                    sink,
-                    duration,
-                    paused: playback.paused,
-                    looping: false,
-                    dragging: false,
-                    hovered: false,
-                    need_play_on_focus: false,
-                    finished,
-                }),
+                Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => {
+                    let shader = playback
+                        .visualizer
+                        .pick_shader(playback.visualizer.mode, spectrum.snapshot().seed);
+
+                    Ok(Self::Audio {
+                        media: media.clone(),
+                        stream,
+                        sink,
+                        duration,
+                        paused: playback.paused,
+                        looping: false,
+                        dragging: false,
+                        hovered: false,
+                        need_play_on_focus: false,
+                        finished,
+                        sample_buffer,
+                        spectrum,
+                        fft_engine,
+                        shader,
+                        shader_override: None,
+                        selecting_shader: false,
+                        visualizer_time: 0.0,
+                        visualizer_dt: 0.0,
+                    })
+                }
                 Err(e) => Err(Self::Error {
                     media: media.clone(),
                     message: e.message(),
@@ -464,6 +518,9 @@ impl Player {
             rodio::Player,
             Duration,
             std::sync::Arc<std::sync::atomic::AtomicBool>,
+            Arc<std::sync::Mutex<audio::FftSampleBuffers>>,
+            audio::fft::Spectrum,
+            Arc<std::sync::Mutex<audio::fft::FftEngine>>,
         ),
         Error,
     > {
@@ -499,14 +556,67 @@ impl Player {
         let Some(duration) = source.total_duration() else {
             return Err(Error::Audio(lang::tell::unable_to_determine_media_duration()));
         };
-        sink.append(source);
 
-        Ok((stream, sink, duration, finished))
+        let sample_rate = source.sample_rate().get();
+
+        let sample_buffer = Arc::new(std::sync::Mutex::new(audio::FftSampleBuffers::new()));
+        let capture_source = audio::FftCaptureSource::new(source, sample_buffer.clone());
+
+        let seed = audio::calculate_seed(file.as_path());
+        let spectrum = audio::fft::Spectrum::new(seed, sample_rate);
+        let fft_engine = Arc::new(std::sync::Mutex::new(audio::fft::FftEngine::new(1024, sample_rate)));
+
+        sink.append(capture_source);
+
+        Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine))
+    }
+
+    pub fn current_shader(&self) -> Option<Shader> {
+        match self {
+            #[cfg(feature = "audio")]
+            Self::Audio { shader, .. } => *shader,
+            _ => None,
+        }
+    }
+
+    pub fn set_shader(&mut self, next: Option<Shader>) {
+        #[cfg(feature = "audio")]
+        if let Self::Audio { shader, .. } = self {
+            *shader = next;
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = next;
+    }
+
+    fn current_shader_override(&self) -> Option<Shader> {
+        match self {
+            #[cfg(feature = "audio")]
+            Self::Audio { shader_override, .. } => *shader_override,
+            _ => None,
+        }
+    }
+
+    fn set_shader_override(&mut self, next: Option<Shader>) {
+        #[cfg(feature = "audio")]
+        if let Self::Audio { shader_override, .. } = self {
+            *shader_override = next;
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = next;
+    }
+
+    pub fn track_seed(&self) -> f32 {
+        match self {
+            #[cfg(feature = "audio")]
+            Self::Audio { spectrum, .. } => spectrum.snapshot().seed,
+            _ => 0.0,
+        }
     }
 
     pub fn swap_media(&mut self, media: &Media, playback: &Playback) -> Result<(), ()> {
         let playback = playback.with_muted_maybe(self.is_muted());
         let hovered = self.is_hovered();
+        let shader_override = self.current_shader_override();
 
         let mut error = false;
         *self = match Self::new(media, &playback) {
@@ -518,6 +628,7 @@ impl Player {
         };
 
         self.set_hovered(hovered);
+        self.set_shader_override(shader_override);
 
         if error { Err(()) } else { Ok(()) }
     }
@@ -768,9 +879,21 @@ impl Player {
                 looping,
                 paused,
                 finished,
+                sample_buffer,
+                spectrum,
+                fft_engine,
+                visualizer_time,
+                visualizer_dt,
                 ..
             } => {
                 use std::sync::atomic;
+
+                if !*paused {
+                    *visualizer_dt = elapsed.as_secs_f32();
+                    *visualizer_time += *visualizer_dt;
+                } else {
+                    *visualizer_dt = 0.0;
+                }
 
                 if sink.get_pos() >= *duration
                     || (!*paused && sink.empty())
@@ -783,6 +906,22 @@ impl Player {
                         return Some(Update::EndOfStream);
                     }
                 }
+
+                if !*paused {
+                    let mut engine = match fft_engine.lock() {
+                        Ok(guard) => guard,
+                        Err(_) => return None,
+                    };
+                    let (left_samples, right_samples) = match sample_buffer.lock() {
+                        Ok(guard) => (guard.left.clone(), guard.right.clone()),
+                        Err(_) => (Vec::new(), Vec::new()),
+                    };
+                    if left_samples.len() >= engine.fft_size() && right_samples.len() >= engine.fft_size() {
+                        let bins = engine.compute(&left_samples);
+                        spectrum.update(&bins, &left_samples, &right_samples, *visualizer_dt);
+                    }
+                }
+
                 None
             }
             #[cfg(feature = "video")]
@@ -811,13 +950,23 @@ impl Player {
             hovered,
             need_play_on_focus,
             finished: _,
+            sample_buffer: _,
+            spectrum: _,
+            fft_engine: _,
+            shader,
+            shader_override,
+            selecting_shader,
+            visualizer_time,
+            visualizer_dt,
         } = self
         {
             let playback = playback.with_paused(*paused).with_muted(sink.volume() == 0.0);
             let position = sink.get_pos();
+            let current_shader = *shader;
+            let current_override = *shader_override;
 
             *self = match Self::load_audio(media.path(), &playback, position) {
-                Ok((stream, sink, duration, finished)) => Self::Audio {
+                Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => Self::Audio {
                     media: media.clone(),
                     stream,
                     sink,
@@ -828,6 +977,14 @@ impl Player {
                     hovered: *hovered,
                     need_play_on_focus: *need_play_on_focus,
                     finished,
+                    sample_buffer,
+                    spectrum,
+                    fft_engine,
+                    shader: current_shader,
+                    shader_override: current_override,
+                    selecting_shader: *selecting_shader,
+                    visualizer_time: *visualizer_time,
+                    visualizer_dt: *visualizer_dt,
                 },
                 Err(e) => Self::Error {
                     media: media.clone(),
@@ -890,6 +1047,8 @@ impl Player {
                 Event::SetLoop(_) => None,
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
+                Event::SetShaderOverride(_) => None,
+                Event::ShowShaderMenu(_) => None,
                 Event::Seek(_) => None,
                 Event::SeekRelative(_) => None,
                 Event::SeekStop => None,
@@ -916,6 +1075,8 @@ impl Player {
                 Event::SetLoop(_) => None,
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
+                Event::SetShaderOverride(_) => None,
+                Event::ShowShaderMenu(_) => None,
                 Event::Seek(_) => None,
                 Event::SeekRelative(_) => None,
                 Event::SeekStop => None,
@@ -961,6 +1122,8 @@ impl Player {
                     Some(Update::MuteChanged)
                 }
                 Event::SetVolume(_) => None,
+                Event::SetShaderOverride(_) => None,
+                Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset.min(*duration);
@@ -1031,6 +1194,8 @@ impl Player {
                     Some(Update::MuteChanged)
                 }
                 Event::SetVolume(_) => None,
+                Event::SetShaderOverride(_) => None,
+                Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset.min(*duration);
@@ -1102,6 +1267,8 @@ impl Player {
                     Some(Update::MuteChanged)
                 }
                 Event::SetVolume(_) => None,
+                Event::SetShaderOverride(_) => None,
+                Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset.min(*duration);
@@ -1177,6 +1344,9 @@ impl Player {
                 dragging,
                 hovered,
                 need_play_on_focus,
+                shader,
+                shader_override,
+                selecting_shader,
                 ..
             } => match event {
                 Event::SetPause(flag) => {
@@ -1204,6 +1374,22 @@ impl Player {
                     if !playback.muted {
                         sink.set_volume(volume);
                     }
+                    None
+                }
+                Event::SetShaderOverride(next) => {
+                    *selecting_shader = false;
+                    if next.is_none() {
+                        if let Some(pinned) = shader_override.take() {
+                            *shader = Some(pinned);
+                        }
+                        Some(Update::ShaderOverrideCleared)
+                    } else {
+                        *shader_override = next;
+                        None
+                    }
+                }
+                Event::ShowShaderMenu(show) => {
+                    *selecting_shader = show.unwrap_or(!*selecting_shader);
                     None
                 }
                 Event::Seek(offset) => {
@@ -1293,6 +1479,8 @@ impl Player {
                     }
                     None
                 }
+                Event::SetShaderOverride(_) => None,
+                Event::ShowShaderMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset;
@@ -1363,10 +1551,32 @@ impl Player {
         selected: bool,
         obscured: bool,
         content_fit: ContentFit,
+        theme: &style::Theme,
+        vis_theme: Option<config::Theme>,
     ) -> Element {
+        let theme = *theme;
         Responsive::new(move |viewport| {
-            mouse_area(self.view_inner(grid_id, player_id, selected, obscured, content_fit, viewport))
-                .on_enter(if obscured {
+            mouse_area(self.view_inner(
+                grid_id,
+                player_id,
+                selected,
+                obscured,
+                content_fit,
+                viewport,
+                &theme,
+                vis_theme,
+            ))
+            .on_enter(if obscured {
+                Message::Ignore
+            } else {
+                Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::MouseEnter,
+                }
+            })
+            .on_move(move |_| {
+                if obscured {
                     Message::Ignore
                 } else {
                     Message::Player {
@@ -1374,28 +1584,18 @@ impl Player {
                         player_id,
                         event: Event::MouseEnter,
                     }
-                })
-                .on_move(move |_| {
-                    if obscured {
-                        Message::Ignore
-                    } else {
-                        Message::Player {
-                            grid_id,
-                            player_id,
-                            event: Event::MouseEnter,
-                        }
-                    }
-                })
-                .on_exit(if obscured {
-                    Message::Ignore
-                } else {
-                    Message::Player {
-                        grid_id,
-                        player_id,
-                        event: Event::MouseExit,
-                    }
-                })
-                .into()
+                }
+            })
+            .on_exit(if obscured {
+                Message::Ignore
+            } else {
+                Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::MouseExit,
+                }
+            })
+            .into()
         })
         .into()
     }
@@ -1408,6 +1608,8 @@ impl Player {
         obscured: bool,
         content_fit: ContentFit,
         viewport: iced::Size,
+        theme: &style::Theme,
+        vis_theme: Option<config::Theme>,
     ) -> Element {
         match self {
             Self::Idle { hovered } => {
@@ -1548,7 +1750,7 @@ impl Player {
                         .class(style::Container::ModalBackground),
                 );
 
-                let oveerlay_top_controls = overlay.top_controls.then_some(
+                let top_controls = overlay.top_controls.then_some(
                     Container::new(
                         Row::new()
                             .push(
@@ -1660,7 +1862,7 @@ impl Player {
                 Stack::new()
                     .push(body)
                     .push(controls_background)
-                    .push(oveerlay_top_controls)
+                    .push(top_controls)
                     .push(center_controls)
                     .push(bottom_controls)
                     .into()
@@ -1973,16 +2175,18 @@ impl Player {
                 looping,
                 dragging,
                 hovered,
+                spectrum,
+                shader,
+                shader_override,
+                selecting_shader,
+                visualizer_time,
+                visualizer_dt,
                 ..
             } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected || *dragging);
-
-                let body = (!overlay.show).then_some(
-                    Container::new(Icon::Music.max_control())
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .width(Length::Fill)
-                        .height(Length::Fill),
+                let overlay = self.overlay(
+                    viewport,
+                    obscured,
+                    *hovered || selected || *dragging || *selecting_shader,
                 );
 
                 let controls_background = overlay.show.then_some(
@@ -1991,9 +2195,67 @@ impl Player {
                         .class(style::Container::ModalBackground),
                 );
 
+                let effective_shader = shader_override.or(*shader);
+
+                let shader_tooltip = format!(
+                    "{} {}",
+                    lang::field(&lang::thing::shader()),
+                    match effective_shader {
+                        Some(s) => s.to_string(),
+                        None => lang::state::off(),
+                    }
+                );
+
+                let shader_menu = {
+                    let mut items = Column::new().spacing(0).padding(4);
+
+                    for choice in PlayerShaderChoice::all() {
+                        let next = match choice {
+                            PlayerShaderChoice::Auto => None,
+                            PlayerShaderChoice::Shader(s) => Some(s),
+                        };
+                        let is_active = *shader_override == next;
+                        let item = if is_active {
+                            button::primary(choice.to_string())
+                        } else {
+                            button::bare(choice.to_string())
+                        }
+                        .width(Length::Fill)
+                        .on_press(Message::Player {
+                            grid_id,
+                            player_id,
+                            event: Event::SetShaderOverride(next),
+                        })
+                        .padding([4, 8]);
+
+                        items = items.push(item);
+                    }
+
+                    DropDown::new(
+                        button::icon(Icon::Gradient)
+                            .on_press(Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::ShowShaderMenu(None),
+                            })
+                            .tooltip(shader_tooltip),
+                        Container::new(Scrollable::new(items))
+                            .width(Length::Fixed(210.0))
+                            .max_height(220.0)
+                            .class(style::Container::Tooltip),
+                        *selecting_shader,
+                    )
+                    .on_dismiss(Message::Player {
+                        grid_id,
+                        player_id,
+                        event: Event::ShowShaderMenu(Some(false)),
+                    })
+                };
+
                 let top_controls = overlay.top_controls.then_some(
                     Container::new(
                         Row::new()
+                            .align_y(alignment::Vertical::Center)
                             .push(
                                 button::icon(Icon::Music)
                                     .on_press(Message::OpenDir {
@@ -2001,6 +2263,7 @@ impl Player {
                                     })
                                     .tooltip(media.path().render()),
                             )
+                            .push(shader_menu)
                             .push(space::horizontal())
                             .push(
                                 button::icon(Icon::Refresh)
@@ -2103,6 +2366,36 @@ impl Player {
                     .align_bottom(Length::Fill)
                     .center_x(Length::Fill),
                 );
+
+                let progress = if duration.is_zero() {
+                    0.0
+                } else {
+                    (sink.get_pos().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
+                };
+
+                let body: Option<Container> = match effective_shader {
+                    Some(active_shader) => Some(
+                        Container::new(audio::visualizer::new(
+                            active_shader,
+                            spectrum,
+                            *visualizer_time,
+                            *visualizer_dt,
+                            progress as f32,
+                            *paused,
+                            theme,
+                            vis_theme,
+                        ))
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                    ),
+                    None => (!overlay.show).then_some(
+                        Container::new(Icon::Music.max_control())
+                            .align_x(Alignment::Center)
+                            .align_y(Alignment::Center)
+                            .width(Length::Fill)
+                            .height(Length::Fill),
+                    ),
+                };
 
                 Stack::new()
                     .push(body)

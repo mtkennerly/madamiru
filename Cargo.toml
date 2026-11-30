@@ -14,16 +14,18 @@ audio = ["dep:rodio", "dep:symphonia", "dep:symphonia-adapter-libopus"]
 video = ["dep:gstreamer", "dep:gstreamer-app", "dep:iced_video_player"]
 
 [dependencies]
+bytemuck = "1.25.2"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive", "wrap_help"] }
 clap_complete = "4.6.11"
+cpal = "0.18.2"
 dirs = "7.0.0"
 flexi_logger = { version = "0.31.10", features = ["textfilter"], default-features = false }
 fluent = "0.17.0"
 globetter = "0.2.0"
 gstreamer = { version = "0.23.7", optional = true }
 gstreamer-app = { version = "0.23.5", optional = true }
-iced = { version = "0.14.0", features = ["advanced", "advanced-shaping", "crisp", "image", "lazy", "svg", "tiny-skia", "tokio", "wayland", "wgpu", "x11"], default-features = false }
+iced = { version = "0.14.0", features = ["advanced", "advanced-shaping", "canvas", "crisp", "image", "lazy", "svg", "tiny-skia", "tokio", "wayland", "wgpu", "x11"], default-features = false }
 iced_moving_picture = "0.3.1"
 iced_video_player = { version = "0.6.0", optional = true }
 image = { version = "0.25.10", features = ["ico"], default-features = false }
@@ -32,6 +34,7 @@ intl-memoizer = "0.5.3"
 itertools = "0.15.0"
 log = "0.4.35"
 mime_guess = "2.0.5"
+num-complex = { version = "0.4.6", features = ["rand"] }
 png = "0.18.1"
 opener = "0.9.0"
 rand = "0.10.3"
@@ -39,6 +42,7 @@ regex = "1.13.1"
 reqwest = { version = "0.13.5", features = ["blocking", "gzip", "rustls"], default-features = false }
 rfd = { version = "0.18.0", features = ["gtk3"], default-features = false }
 rodio = { version = "0.23.0", features = ["playback", "symphonia-all"], default-features = false, optional = true }
+rustfft = "6.4.1"
 schemars = { version = "1.2.3", features = ["chrono04"] }
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -62,6 +66,7 @@ winres = "0.1.12"
 system-deps = "9.0.1"
 
 [dev-dependencies]
+naga = { version = "27.0.3", features = ["wgsl-in"] }
 pretty_assertions = "1.4.1"
 test-case = "3.4.1"
 velcro = "0.5.4"

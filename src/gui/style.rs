@@ -23,7 +23,15 @@ impl ColorExt for Color {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct VisualizerColors {
+    pub bg: [f32; 4],
+    pub fg: [f32; 4],
+    pub accent: [f32; 4],
+    pub is_light: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct Theme {
     source: config::View,
     background: Color,
@@ -39,7 +47,7 @@ pub struct Theme {
 impl Theme {
     pub fn new(config: &config::View) -> Self {
         let light = Self {
-            source: config.clone(),
+            source: *config,
             background: Color::WHITE,
             field: rgb8!(230, 230, 230),
             text: Color::BLACK,
@@ -58,6 +66,24 @@ impl Theme {
                 text: Color::WHITE,
                 ..light
             },
+        }
+    }
+
+    pub fn visualizer_colors(&self, vis_theme: Option<config::Theme>) -> VisualizerColors {
+        let resolved = match vis_theme {
+            None => *self,
+            Some(theme) => Self::new(&config::View { theme, ..self.source }),
+        };
+
+        let srgb_luma =
+            0.2126 * resolved.background.r + 0.7152 * resolved.background.g + 0.0722 * resolved.background.b;
+        let is_light = u32::from(srgb_luma > 0.5);
+
+        VisualizerColors {
+            bg: resolved.background.into_linear(),
+            fg: resolved.text.into_linear(),
+            accent: resolved.positive.into_linear(),
+            is_light,
         }
     }
 }

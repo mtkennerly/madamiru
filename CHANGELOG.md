@@ -1,3 +1,8 @@
+## Unreleased
+
+* Added:
+  * Visualizers for audio files, including 9 built-in shaders.
+
 ## v0.6.0 (2026-11-21)
 
 * Added:

@@ -5,7 +5,7 @@ use itertools::Itertools;
 use crate::{
     lang, media,
     prelude::{Error, StrictPath},
-    resource::ResourceFile,
+    resource::{ResourceFile, config},
 };
 
 const HINT: &str = "# madamiru-playlist";
@@ -126,6 +126,8 @@ pub struct Group {
     pub content_fit: ContentFit,
     pub orientation: Orientation,
     pub orientation_limit: OrientationLimit,
+    #[serde(skip_serializing_if = "VisualizerOverride::is_empty")]
+    pub visualizer: VisualizerOverride,
 }
 
 impl Default for Group {
@@ -136,7 +138,32 @@ impl Default for Group {
             content_fit: Default::default(),
             orientation: Default::default(),
             orientation_limit: Default::default(),
+            visualizer: Default::default(),
         }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct VisualizerOverride {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<config::VisualizerMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<config::Theme>,
+}
+
+impl VisualizerOverride {
+    pub fn is_empty(&self) -> bool {
+        let Self { mode, theme } = self;
+        mode.is_none() && theme.is_none()
+    }
+
+    pub fn effective_mode(&self, app: &config::Visualizer) -> config::VisualizerMode {
+        self.mode.unwrap_or(app.mode)
+    }
+
+    pub fn effective_theme(&self, app: &config::Visualizer) -> Option<config::Theme> {
+        self.theme.or(app.theme)
     }
 }
 
@@ -259,6 +286,10 @@ mod tests {
                     orientation: vertical
                     orientation_limit:
                       fixed: 2
+                    visualizer:
+                      mode:
+                        fixed: liquid_marbling
+                      theme: dark
             "#,
         )
         .unwrap();
@@ -270,7 +301,11 @@ mod tests {
                     max_media: 4,
                     content_fit: ContentFit::Crop,
                     orientation: Orientation::Vertical,
-                    orientation_limit: OrientationLimit::Fixed(NonZeroUsize::new(2).unwrap())
+                    orientation_limit: OrientationLimit::Fixed(NonZeroUsize::new(2).unwrap()),
+                    visualizer: VisualizerOverride {
+                        mode: Some(config::VisualizerMode::Fixed(config::Shader::LiquidMarbling)),
+                        theme: Some(config::Theme::Dark),
+                    },
                 })
             },
             playlist,

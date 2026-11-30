@@ -16,7 +16,7 @@ use crate::{
         modal::{self, Modal},
         player::{self, Player},
         shortcuts::{Shortcut, TextHistories, TextHistory},
-        style,
+        style::{self, Theme},
         widget::{Column, Container, DropDown, Element, PaneGrid, Responsive, Row, Stack},
     },
     lang, media,
@@ -37,6 +37,7 @@ pub enum SaveKind {
 }
 
 pub struct App {
+    theme: Theme,
     config: Config,
     cache: Cache,
     modals: Vec<Modal>,
@@ -200,6 +201,7 @@ impl App {
 
         (
             Self {
+                theme: Theme::new(&config.view),
                 config,
                 cache,
                 modals,
@@ -236,7 +238,7 @@ impl App {
     }
 
     pub fn theme(&self) -> crate::gui::style::Theme {
-        crate::gui::style::Theme::new(&self.config.view)
+        self.theme
     }
 
     fn refresh(&mut self, context: media::RefreshContext) {
@@ -454,6 +456,7 @@ impl App {
                         content_fit,
                         orientation,
                         orientation_limit,
+                        visualizer,
                     } = grid.settings();
                     playlist::Layout::Group(playlist::Group {
                         sources,
@@ -461,6 +464,7 @@ impl App {
                         content_fit,
                         orientation,
                         orientation_limit,
+                        visualizer,
                     })
                 }
                 None => playlist::Layout::Group(playlist::Group::default()),
@@ -495,12 +499,14 @@ impl App {
                 content_fit,
                 orientation,
                 orientation_limit,
+                visualizer,
             }) => {
                 let settings = grid::Settings {
                     sources,
                     content_fit,
                     orientation,
                     orientation_limit,
+                    visualizer,
                 };
                 pane_grid::Configuration::Pane(Grid::new_with_players(&settings, max_media))
             }
@@ -692,6 +698,7 @@ impl App {
                 match event {
                     config::Event::Theme(value) => {
                         self.config.view.theme = value;
+                        self.theme = Theme::new(&self.config.view);
                     }
                     config::Event::Language(value) => {
                         lang::set(value);
@@ -732,6 +739,25 @@ impl App {
                     }
                     config::Event::GroupPadding(value) => {
                         self.config.view.group_padding = value;
+                    }
+                    config::Event::VisualizerMode(value) => {
+                        self.config.playback.visualizer.mode = value;
+                        for (_id, grid) in self.grids.iter_mut() {
+                            grid.sync_visualizers(&self.config.playback.visualizer);
+                        }
+                    }
+                    config::Event::VisualizerShaderEnabled(shader, enabled) => {
+                        if enabled {
+                            self.config.playback.visualizer.disabled_shaders.remove(&shader);
+                        } else {
+                            self.config.playback.visualizer.disabled_shaders.insert(shader);
+                        }
+                        for (_id, grid) in self.grids.iter_mut() {
+                            grid.sync_visualizers(&self.config.playback.visualizer);
+                        }
+                    }
+                    config::Event::VisualizerTheme(value) => {
+                        self.config.playback.visualizer.theme = value;
                     }
                 }
                 self.save_config();
@@ -1082,6 +1108,7 @@ impl App {
                                     Change::Same => {}
                                     Change::Different => {
                                         self.playlist_dirty = true;
+                                        grid.sync_visualizers(&self.config.playback.visualizer);
                                     }
                                 }
                             }
@@ -1477,7 +1504,7 @@ impl App {
                 iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowUnfocused),
                 _ => None,
             }),
-            iced::time::every(Duration::from_millis(100)).map(Message::Tick),
+            iced::time::every(Duration::from_millis(16)).map(Message::Tick),
             iced::time::every(Duration::from_secs(60 * 10)).map(|_| Message::FindMedia),
         ];
 
@@ -1634,6 +1661,8 @@ impl App {
                         obscured,
                         dragging_file,
                         &self.config.view,
+                        &self.config.playback.visualizer,
+                        &self.theme,
                     ))
                     .padding(self.config.view.grid_padding as u16)
                     .class(style::Container::PlayerGroup { selected }),

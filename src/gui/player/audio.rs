@@ -1,3 +1,6 @@
+pub mod fft;
+pub mod visualizer;
+
 use super::Error;
 use rodio::{ChannelCount, SampleRate, Source, source::SeekError};
 use std::{
@@ -23,6 +26,52 @@ use symphonia::{
     default::{get_probe, register_enabled_codecs},
 };
 use symphonia_adapter_libopus::OpusDecoder;
+
+const CAPTURE_BATCH_FRAMES: usize = 256;
+const MAX_LOCAL_FRAMES: usize = 2048;
+
+pub fn calculate_seed(path: &std::path::Path) -> f32 {
+    use std::io::{Read, Seek, SeekFrom};
+
+    const CHUNK: usize = 16 * 1024;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return 0.0;
+    };
+    let Ok(meta) = f.metadata() else {
+        return 0.0;
+    };
+    let len = meta.len();
+
+    // 64-bit FNV-1a (deterministic across Rust versions, zero dependencies)
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mix_bytes = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+
+    mix_bytes(&mut hash, &len.to_le_bytes());
+
+    let mut buf = [0u8; CHUNK];
+    let offsets: [u64; 3] = if len <= (CHUNK as u64) * 3 {
+        [0, 0, 0]
+    } else {
+        [0, (len / 2).saturating_sub((CHUNK / 2) as u64), len - CHUNK as u64]
+    };
+
+    let count = if len <= (CHUNK as u64) * 3 { 1 } else { 3 };
+    for &off in &offsets[..count] {
+        if f.seek(SeekFrom::Start(off)).is_ok()
+            && let Ok(n) = f.read(&mut buf)
+        {
+            mix_bytes(&mut hash, &buf[..n]);
+        }
+    }
+
+    // Map top 24 bits to [0.0, 1.0) so it fits cleanly in f32 precision
+    ((hash >> 40) as f32) / ((1u32 << 24) as f32)
+}
 
 pub struct CustomSymphoniaSource {
     path: PathBuf,
@@ -260,5 +309,138 @@ impl<S: Source> Source for KeepAlive<S> {
         self.inner.try_seek(pos)?;
         self.finished.store(false, Ordering::Release);
         Ok(())
+    }
+}
+
+/// Shared stereo sample buffers for FFT visualization.
+pub struct FftSampleBuffers {
+    pub left: Vec<f32>,
+    pub right: Vec<f32>,
+}
+
+impl FftSampleBuffers {
+    pub fn new() -> Self {
+        Self {
+            left: Vec::with_capacity(4096),
+            right: Vec::with_capacity(4096),
+        }
+    }
+}
+
+/// A wrapper source that captures samples for FFT visualization.
+/// Accumulates frames locally and flushes them in batches via `try_lock`
+/// so the audio thread never blocks or panics on mutex contention.
+pub struct FftCaptureSource<S> {
+    inner: S,
+    sample_buffer: Arc<std::sync::Mutex<FftSampleBuffers>>,
+    channels: NonZero<u16>,
+    channel_idx: u16,
+    frame_left: f32,
+    frame_sum: f32,
+    local_left: Vec<f32>,
+    local_right: Vec<f32>,
+}
+
+impl<S: Source> FftCaptureSource<S> {
+    pub fn new(inner: S, sample_buffer: Arc<std::sync::Mutex<FftSampleBuffers>>) -> Self {
+        let channels = inner.channels();
+        Self {
+            inner,
+            sample_buffer,
+            channels,
+            channel_idx: 0,
+            frame_left: 0.0,
+            frame_sum: 0.0,
+            local_left: Vec::with_capacity(CAPTURE_BATCH_FRAMES),
+            local_right: Vec::with_capacity(CAPTURE_BATCH_FRAMES),
+        }
+    }
+
+    fn push_frame(&mut self, left: f32, right: f32) {
+        if self.local_left.len() >= MAX_LOCAL_FRAMES {
+            // Drop oldest whole frames if the GUI thread is stalled.
+            let drop_n = self.local_left.len() - (MAX_LOCAL_FRAMES / 2);
+            self.local_left.drain(..drop_n);
+            self.local_right.drain(..drop_n);
+        }
+        self.local_left.push(left);
+        self.local_right.push(right);
+
+        if self.local_left.len() >= CAPTURE_BATCH_FRAMES {
+            self.try_flush();
+        }
+    }
+
+    fn try_flush(&mut self) {
+        let Ok(mut buf) = self.sample_buffer.try_lock() else {
+            return;
+        };
+
+        buf.left.extend_from_slice(&self.local_left);
+        buf.right.extend_from_slice(&self.local_right);
+        self.local_left.clear();
+        self.local_right.clear();
+
+        if buf.left.len() > 4096 {
+            let drain_count = buf.left.len() - 2048;
+            buf.left.drain(..drain_count);
+            buf.right.drain(..drain_count);
+        }
+    }
+}
+
+impl<S: Source> Iterator for FftCaptureSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.inner.next()?;
+        let ch = self.channels.get();
+
+        match ch {
+            1 => self.push_frame(sample, sample),
+            2 => {
+                if self.channel_idx == 0 {
+                    self.frame_left = sample;
+                    self.channel_idx = 1;
+                } else {
+                    self.push_frame(self.frame_left, sample);
+                    self.channel_idx = 0;
+                }
+            }
+            _ => {
+                self.frame_sum += sample;
+                self.channel_idx += 1;
+                if self.channel_idx >= ch {
+                    let mono = self.frame_sum / ch as f32;
+                    self.push_frame(mono, mono);
+                    self.frame_sum = 0.0;
+                    self.channel_idx = 0;
+                }
+            }
+        }
+
+        Some(sample)
+    }
+}
+
+impl<S: Source> Source for FftCaptureSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+
+    fn channels(&self) -> NonZero<u16> {
+        self.channels
+    }
+
+    fn sample_rate(&self) -> NonZero<u32> {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.inner.try_seek(pos)
     }
 }

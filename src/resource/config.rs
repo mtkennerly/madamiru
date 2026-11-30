@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::{collections::BTreeSet, num::NonZeroUsize};
 
 use crate::{
     lang::{self, Language},
@@ -20,6 +20,9 @@ pub enum Event {
     MediaPadding(u8),
     GridPadding(u8),
     GroupPadding(u8),
+    VisualizerMode(VisualizerMode),
+    VisualizerShaderEnabled(Shader, bool),
+    VisualizerTheme(Option<Theme>),
 }
 
 /// Settings for `config.yaml`
@@ -66,7 +69,7 @@ impl Default for Release {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct View {
     pub language: Language,
@@ -133,6 +136,8 @@ pub struct Playback {
     pub pause_on_unfocus: bool,
     /// Whether to synchronize play/pause/seek events in media of the same category.
     pub synchronized: bool,
+    /// Audio visualizer settings.
+    pub visualizer: Visualizer,
 }
 
 impl Playback {
@@ -164,6 +169,16 @@ impl Playback {
             ..self.clone()
         }
     }
+
+    pub fn with_visualizer_mode(&self, mode: VisualizerMode) -> Self {
+        Self {
+            visualizer: Visualizer {
+                mode,
+                ..self.visualizer.clone()
+            },
+            ..self.clone()
+        }
+    }
 }
 
 impl Default for Playback {
@@ -176,6 +191,187 @@ impl Default for Playback {
             minimum_animation_loops: 1,
             pause_on_unfocus: false,
             synchronized: false,
+            visualizer: Default::default(),
+        }
+    }
+}
+
+/// Audio visualizer settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct Visualizer {
+    pub mode: VisualizerMode,
+    pub disabled_shaders: BTreeSet<Shader>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Theme>,
+}
+
+impl Visualizer {
+    pub fn is_shader_enabled(&self, shader: Shader) -> bool {
+        !self.disabled_shaders.contains(&shader)
+    }
+
+    /// Returns all enabled shaders. Empty if the user disabled every shader.
+    pub fn enabled_shaders(&self) -> Vec<Shader> {
+        Shader::ALL
+            .iter()
+            .copied()
+            .filter(|s| self.is_shader_enabled(*s))
+            .collect()
+    }
+
+    /// Picks a shader for a player or track based on the resolved mode.
+    pub fn pick_shader(&self, mode: VisualizerMode, seed: f32) -> Option<Shader> {
+        match mode {
+            VisualizerMode::Off => None,
+            VisualizerMode::Fixed(fixed) => Some(fixed),
+            VisualizerMode::Random => self.pick_random(),
+            VisualizerMode::Deterministic => self.pick_deterministic(seed),
+        }
+    }
+
+    /// Reconciles an existing player's shader after settings change.
+    /// Keeps the current shader when it is still valid and enabled under random mode,
+    /// and switches immediately if it was disabled or the mode changed.
+    pub fn reconcile_shader(&self, mode: VisualizerMode, seed: f32, current: Option<Shader>) -> Option<Shader> {
+        match mode {
+            VisualizerMode::Off => None,
+            VisualizerMode::Fixed(fixed) => Some(fixed),
+            VisualizerMode::Random => match current {
+                Some(shader) if self.is_shader_enabled(shader) => Some(shader),
+                _ => self.pick_random(),
+            },
+            VisualizerMode::Deterministic => self.pick_deterministic(seed),
+        }
+    }
+
+    fn pick_random(&self) -> Option<Shader> {
+        use rand::RngExt;
+        let pool = self.enabled_shaders();
+        if pool.is_empty() {
+            return None;
+        }
+        let idx = rand::rng().random_range(0..pool.len());
+        Some(pool[idx])
+    }
+
+    fn pick_deterministic(&self, seed: f32) -> Option<Shader> {
+        let pool = self.enabled_shaders();
+        if pool.is_empty() {
+            return None;
+        }
+        let idx = ((seed.clamp(0.0, 0.999_999) * pool.len() as f32) as usize) % pool.len();
+        Some(pool[idx])
+    }
+}
+
+/// An individual audio visualizer shader.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Shader {
+    ChladniPlate,
+    ChromagramAstrolabe,
+    LiquidMarbling,
+    #[default]
+    PhosphorVectorscope,
+    PillarSpectrum,
+    RidgelineTerrain,
+    ShimmerLattice,
+    TectonicMosaic,
+    WavePool,
+}
+
+impl Shader {
+    pub const ALL: &'static [Self] = &[
+        Self::ChladniPlate,
+        Self::ChromagramAstrolabe,
+        Self::LiquidMarbling,
+        Self::PhosphorVectorscope,
+        Self::PillarSpectrum,
+        Self::RidgelineTerrain,
+        Self::ShimmerLattice,
+        Self::TectonicMosaic,
+        Self::WavePool,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::ChladniPlate => "chladni_resonance_plate",
+            Self::ChromagramAstrolabe => "chromagram_astrolabe",
+            Self::LiquidMarbling => "liquid_marbling",
+            Self::PhosphorVectorscope => "phosphor_vectorscope",
+            Self::PillarSpectrum => "pillar_eq",
+            Self::RidgelineTerrain => "ridgeline_terrain",
+            Self::ShimmerLattice => "harmonic_lattice",
+            Self::TectonicMosaic => "tectonic_mosaic",
+            Self::WavePool => "acoustic_wave_pool",
+        }
+    }
+}
+
+impl ToString for Shader {
+    fn to_string(&self) -> String {
+        match self {
+            Self::ChladniPlate => lang::thing::shader::chladni_plate(),
+            Self::ChromagramAstrolabe => lang::thing::shader::chromagram_astrolabe(),
+            Self::LiquidMarbling => lang::thing::shader::liquid_marbling(),
+            Self::PhosphorVectorscope => lang::thing::shader::phosphor_vectorscope(),
+            Self::PillarSpectrum => lang::thing::shader::pillar_spectrum(),
+            Self::RidgelineTerrain => lang::thing::shader::ridgeline_terrain(),
+            Self::ShimmerLattice => lang::thing::shader::shimmer_lattice(),
+            Self::TectonicMosaic => lang::thing::shader::tectonic_mosaic(),
+            Self::WavePool => lang::thing::shader::wave_pool(),
+        }
+    }
+}
+
+/// How the visualizer chooses which shader to run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerMode {
+    Off,
+    Fixed(Shader),
+    #[default]
+    Random,
+    Deterministic,
+}
+
+impl VisualizerMode {
+    pub const ALL: &'static [Self] = &[
+        Self::Off,
+        Self::Fixed(Shader::PhosphorVectorscope),
+        Self::Random,
+        Self::Deterministic,
+    ];
+
+    pub fn normalized(self) -> Self {
+        match self {
+            Self::Fixed(_) => Self::Fixed(Shader::default()),
+            other => other,
+        }
+    }
+}
+
+impl ToString for VisualizerMode {
+    fn to_string(&self) -> String {
+        match self {
+            Self::Off => lang::state::off(),
+            Self::Fixed(_) => lang::state::fixed(),
+            Self::Random => lang::state::random(),
+            Self::Deterministic => lang::state::deterministic(),
         }
     }
 }
@@ -209,6 +405,12 @@ mod tests {
                   minimum_animation_loops: 2
                   pause_on_unfocus: true
                   synchronized: true
+                  visualizer:
+                    mode:
+                      fixed: pillar_spectrum
+                    disabled_shaders:
+                      - liquid_marbling
+                    theme: dark
             "#,
         )
         .unwrap();
@@ -234,6 +436,11 @@ mod tests {
                     minimum_animation_loops: 2,
                     pause_on_unfocus: true,
                     synchronized: true,
+                    visualizer: Visualizer {
+                        mode: VisualizerMode::Fixed(Shader::PillarSpectrum),
+                        disabled_shaders: BTreeSet::from([Shader::LiquidMarbling]),
+                        theme: Some(Theme::Dark),
+                    },
                 },
             },
             config,
@@ -263,6 +470,9 @@ playback:
   minimum_animation_loops: 1
   pause_on_unfocus: false
   synchronized: false
+  visualizer:
+    mode: random
+    disabled_shaders: []
 "#
             .trim(),
             serde_yaml::to_string(&Config::default()).unwrap().trim(),

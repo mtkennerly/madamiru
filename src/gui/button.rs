@@ -1,5 +1,5 @@
 use iced::{
-    Padding, alignment, keyboard,
+    Length, Padding, alignment, keyboard,
     widget::{text::IntoFragment, tooltip},
 };
 
@@ -20,6 +20,7 @@ pub struct CustomButton<'a> {
     enabled: bool,
     class: style::Button,
     padding: Option<Padding>,
+    width: Option<Length>,
     tooltip: Option<String>,
     tooltip_position: tooltip::Position,
     obscured: bool,
@@ -61,6 +62,11 @@ impl CustomButton<'_> {
         self.padding = Some(padding.into());
         self
     }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = Some(width.into());
+        self
+    }
 }
 
 impl<'a> From<CustomButton<'a>> for Element<'a> {
@@ -73,6 +79,10 @@ impl<'a> From<CustomButton<'a>> for Element<'a> {
 
         if let Some(padding) = value.padding {
             button = button.padding(padding);
+        }
+
+        if let Some(width) = value.width {
+            button = button.width(width);
         }
 
         match value.tooltip {
@@ -96,6 +106,7 @@ pub fn bare<'a>(content: String) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Bare,
         padding: Some([0, 5].into()),
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -109,6 +120,7 @@ pub fn primary<'a>(content: String) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Primary,
         padding: Some([5, 40].into()),
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -122,6 +134,7 @@ pub fn negative<'a>(content: String) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Negative,
         padding: Some([5, 40].into()),
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -135,6 +148,7 @@ pub fn icon<'a>(icon: Icon) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Icon,
         padding: None,
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -148,6 +162,7 @@ pub fn big_icon<'a>(icon: Icon) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Icon,
         padding: None,
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -161,6 +176,7 @@ pub fn mini_icon<'a>(icon: Icon) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Icon,
         padding: None,
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -174,6 +190,7 @@ pub fn max_icon<'a>(icon: Icon) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Icon,
         padding: None,
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,
@@ -193,6 +210,7 @@ pub fn menu<'a>(icon: Icon, label: impl IntoFragment<'a>) -> CustomButton<'a> {
         enabled: true,
         class: style::Button::Icon,
         padding: Some([0, 5].into()),
+        width: None,
         tooltip: None,
         tooltip_position: tooltip::Position::Top,
         obscured: false,

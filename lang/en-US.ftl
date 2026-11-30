@@ -15,15 +15,28 @@ thing-layout = Layout
 thing-media = Media
 thing-media-padding = Media padding
 thing-minimum-animation-loops = Minimum animation loops
+thing-mode = Mode
 thing-orientation = Orientation
 # Path to a file/folder on the system.
 thing-path = Path
 thing-playlist = Playlist
 thing-settings = Settings
+thing-shader = Shader
+thing-shaders = Shaders
+thing-shader-chladni-plate = Chladni plate
+thing-shader-chromagram-astrolabe = Chromagram astrolabe
+thing-shader-liquid-marbling = Liquid marbling
+thing-shader-phosphor-vectorscope = Phosphor vectorscope
+thing-shader-pillar-spectrum = Pillar spectrum
+thing-shader-ridgeline-terrain = Ridgeline terrain
+thing-shader-shimmer-lattice = Shimmer lattice
+thing-shader-tectonic-mosaic = Tectonic mosaic
+thing-shader-wave-pool = Wave pool
 # Locations to find media.
 thing-sources = Sources
 # Visual theme for the application.
 thing-theme = Theme
+thing-visualizer = Visualizer
 
 action-add-player = Add player
 action-cancel = Cancel
@@ -61,11 +74,16 @@ action-synchronize = Synchronize
 action-unmute = Unmute
 action-view-releases = View releases
 
+state-auto = Auto
 # This refers to the dark-colored theme.
 state-dark = Dark
+state-deterministic = Deterministic
+state-fixed = Fixed
 state-horizontal = Horizontal
 # This refers to the light-colored theme.
 state-light = Light
+state-off = Off
+state-random = Random
 state-vertical = Vertical
 
 tell-config-is-invalid = The config file is invalid.

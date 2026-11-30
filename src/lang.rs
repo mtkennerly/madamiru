@@ -291,6 +291,10 @@ pub mod thing {
         translate("thing-minimum-animation-loops")
     }
 
+    pub fn mode() -> String {
+        translate("thing-mode")
+    }
+
     pub fn orientation() -> String {
         translate("thing-orientation")
     }
@@ -307,6 +311,14 @@ pub mod thing {
         translate("thing-settings")
     }
 
+    pub fn shader() -> String {
+        translate("thing-shader")
+    }
+
+    pub fn shaders() -> String {
+        translate("thing-shaders")
+    }
+
     pub fn sources() -> String {
         translate("thing-sources")
     }
@@ -315,11 +327,55 @@ pub mod thing {
         translate("thing-theme")
     }
 
+    pub fn visualizer() -> String {
+        translate("thing-visualizer")
+    }
+
     pub mod key {
         use super::*;
 
         pub fn shift() -> String {
             translate("thing-key-shift")
+        }
+    }
+
+    pub mod shader {
+        use super::*;
+
+        pub fn chladni_plate() -> String {
+            translate("thing-shader-chladni-plate")
+        }
+
+        pub fn chromagram_astrolabe() -> String {
+            translate("thing-shader-chromagram-astrolabe")
+        }
+
+        pub fn liquid_marbling() -> String {
+            translate("thing-shader-liquid-marbling")
+        }
+
+        pub fn phosphor_vectorscope() -> String {
+            translate("thing-shader-phosphor-vectorscope")
+        }
+
+        pub fn pillar_spectrum() -> String {
+            translate("thing-shader-pillar-spectrum")
+        }
+
+        pub fn ridgeline_terrain() -> String {
+            translate("thing-shader-ridgeline-terrain")
+        }
+
+        pub fn shimmer_lattice() -> String {
+            translate("thing-shader-shimmer-lattice")
+        }
+
+        pub fn tectonic_mosaic() -> String {
+            translate("thing-shader-tectonic-mosaic")
+        }
+
+        pub fn wave_pool() -> String {
+            translate("thing-shader-wave-pool")
         }
     }
 }
@@ -467,8 +523,20 @@ pub mod action {
 pub mod state {
     use super::*;
 
+    pub fn auto() -> String {
+        translate("state-auto")
+    }
+
     pub fn dark() -> String {
         translate("state-dark")
+    }
+
+    pub fn deterministic() -> String {
+        translate("state-deterministic")
+    }
+
+    pub fn fixed() -> String {
+        translate("state-fixed")
     }
 
     pub fn horizontal() -> String {
@@ -477,6 +545,14 @@ pub mod state {
 
     pub fn light() -> String {
         translate("state-light")
+    }
+
+    pub fn off() -> String {
+        translate("state-off")
+    }
+
+    pub fn random() -> String {
+        translate("state-random")
     }
 
     pub fn vertical() -> String {
