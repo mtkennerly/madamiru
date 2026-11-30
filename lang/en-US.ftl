@@ -100,6 +100,7 @@ tell-unable-to-determine-media-duration = Unable to determine media duration.
 tell-unable-to-open-path = Unable to open path.
 tell-unable-to-open-url = Unable to open URL.
 tell-unable-to-save-playlist = Unable to save playlist.
+tell-videos-disabled = Videos are disabled. Install GStreamer for video support.
 
 ask-discard-changes = Discard changes?
 ask-load-new-playlist-anyway = Load a new playlist anyway?

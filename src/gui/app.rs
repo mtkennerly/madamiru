@@ -197,6 +197,11 @@ impl App {
             }
         };
 
+        #[cfg(feature = "video")]
+        if !crate::prelude::video_available() {
+            errors.push(Error::VideosDisabled);
+        }
+
         if !errors.is_empty() {
             modals.push(Modal::Errors { errors });
         }

@@ -219,6 +219,7 @@ pub fn handle_error(error: &Error) -> String {
         Error::UnableToOpenPath(path) => format!("{}\n\n{}", tell::unable_to_open_path(), path.render()),
         Error::UnableToOpenUrl(url) => format!("{}\n\n{}", tell::unable_to_open_url(), url),
         Error::UnableToSavePlaylist { why } => format!("{}\n\n{why}", tell::unable_to_save_playlist()),
+        Error::VideosDisabled => tell::videos_disabled(),
     };
 
     format!("{} {}", field(&thing::error()), error)
@@ -620,6 +621,11 @@ pub mod tell {
 
     pub fn unable_to_save_playlist() -> String {
         translate("tell-unable-to-save-playlist")
+    }
+
+    #[allow(unused)]
+    pub fn videos_disabled() -> String {
+        translate("tell-videos-disabled")
     }
 }
 

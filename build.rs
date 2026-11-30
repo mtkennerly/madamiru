@@ -14,6 +14,23 @@ fn main() {
         res.compile().unwrap();
     }
 
+    #[cfg(all(feature = "video", windows, target_env = "msvc"))]
+    {
+        const DELAYLOAD_DLLS: &[&str] = &[
+            "gstreamer-1.0-0.dll",
+            "gstvideo-1.0-0.dll",
+            "gstapp-1.0-0.dll",
+            "gobject-2.0-0.dll",
+            "glib-2.0-0.dll",
+        ];
+
+        println!("cargo:rustc-env=MADAMIRU_DELAYLOAD_DLLS={}", DELAYLOAD_DLLS.join(","));
+        println!("cargo:rustc-link-arg-bin=madamiru=delayimp.lib");
+        for dll in DELAYLOAD_DLLS {
+            println!("cargo:rustc-link-arg-bin=madamiru=/DELAYLOAD:{dll}");
+        }
+    }
+
     // https://gitlab.freedesktop.org/gstreamer/gstreamer-rs/-/merge_requests/1516
     #[cfg(all(feature = "video", target_os = "macos"))]
     match system_deps::Config::new().probe() {

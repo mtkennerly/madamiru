@@ -95,6 +95,10 @@ fn build_video(uri: &url::Url) -> Result<iced_video_player::Video, iced_video_pl
     use gstreamer_app as gst_app;
     use gstreamer_app::prelude::*;
 
+    if !crate::prelude::video_available() {
+        return Err(iced_video_player::Error::Bus);
+    }
+
     gst::init()?;
 
     let pipeline = format!(

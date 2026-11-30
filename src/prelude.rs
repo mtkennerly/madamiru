@@ -43,6 +43,7 @@ pub enum Error {
     UnableToOpenPath(StrictPath),
     UnableToOpenUrl(String),
     UnableToSavePlaylist { why: String },
+    VideosDisabled,
 }
 
 pub fn app_dir() -> StrictPath {
@@ -83,6 +84,41 @@ pub fn timestamp_hhmmss(mut seconds: u64) -> String {
 pub enum Change {
     Same,
     Different,
+}
+
+#[cfg(feature = "video")]
+pub fn video_available() -> bool {
+    use std::sync::OnceLock;
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+    *AVAILABLE.get_or_init(|| {
+        #[cfg(all(windows, target_env = "msvc"))]
+        {
+            use windows::{
+                Win32::{Foundation::FreeLibrary, System::LibraryLoader::LoadLibraryW},
+                core::HSTRING,
+            };
+
+            for dll in env!("MADAMIRU_DELAYLOAD_DLLS").split(',') {
+                let dll = HSTRING::from(dll);
+                match unsafe { LoadLibraryW(&dll) } {
+                    Ok(handle) => {
+                        let _ = unsafe { FreeLibrary(handle) };
+                    }
+                    Err(e) => {
+                        log::warn!("GStreamer unavailable (failed to load {dll}): {e}");
+                        return false;
+                    }
+                }
+            }
+            true
+        }
+
+        #[cfg(not(all(windows, target_env = "msvc")))]
+        {
+            true
+        }
+    })
 }
 
 #[cfg(test)]

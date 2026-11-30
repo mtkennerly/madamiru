@@ -3,6 +3,10 @@
 * Added:
   * Visualizers for audio files, including 9 built-in shaders
     and support to provide your own custom shaders in WGSL.
+* Changed:
+  * On Windows, the application can now load with video support disabled
+    when GStreamer is not installed.
+    Previously, it would just crash because of missing DLLs.
 
 ## v0.6.0 (2026-11-21)
 

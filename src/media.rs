@@ -296,7 +296,7 @@ impl Media {
                 // * video/x-m4v
                 // * video/x-matroska
                 // * video/x-msvideo
-                return Some(Self::Video {
+                return crate::prelude::video_available().then(|| Self::Video {
                     path: path.normalized(),
                 });
             }

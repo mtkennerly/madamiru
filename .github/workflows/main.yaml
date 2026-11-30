@@ -60,6 +60,13 @@ jobs:
       - run: cargo build --release --target ${{ matrix.rust-target }}
         env:
           PKG_CONFIG_ALLOW_CROSS_i686_pc_windows_msvc: 1
+      - if: ${{ startsWith(matrix.os, 'windows-') }}
+        name: Verify Windows binary starts without GStreamer on PATH
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'gstreamer' }) -join ';'
+          & "target/${{ matrix.rust-target }}/release/${{ matrix.artifact-file }}" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - if: ${{ matrix.tar }}
         run: |
           cd target/${{ matrix.rust-target }}/release
