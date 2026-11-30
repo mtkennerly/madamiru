@@ -98,6 +98,7 @@ impl ShaderChoice {
 pub enum Event {
     EditedSource { action: EditAction },
     EditedSourceKind { index: usize, kind: media::SourceKind },
+    EditedSourceOrder { index: usize, order: media::SourceOrder },
     SelectedGridTab { tab: GridTab },
     EditedGridContentFit { content_fit: playlist::ContentFit },
     EditedGridOrientation { orientation: playlist::Orientation },
@@ -602,20 +603,38 @@ impl Modal {
                                     })),
                             )
                             .push(UndoSubject::Source { index }.view(&histories.sources[index].current()))
-                            .push(match source {
-                                media::Source::Path { path } => Row::new()
-                                    .spacing(10)
-                                    .align_y(alignment::Vertical::Center)
-                                    .push(button::choose_folder(
-                                        BrowseSubject::Source { index },
-                                        media::fill_placeholders_in_path(path, playlist),
-                                        modifiers,
-                                    ))
-                                    .push(button::choose_file(
-                                        BrowseFileSubject::Source { index },
-                                        media::fill_placeholders_in_path(path, playlist),
-                                        modifiers,
-                                    ))
+                            .push({
+                                let mut actions = Row::new().spacing(10).align_y(alignment::Vertical::Center);
+                                match source {
+                                    media::Source::Path { path, .. } => {
+                                        actions = actions
+                                            .push(button::choose_folder(
+                                                BrowseSubject::Source { index },
+                                                media::fill_placeholders_in_path(path, playlist),
+                                                modifiers,
+                                            ))
+                                            .push(button::choose_file(
+                                                BrowseFileSubject::Source { index },
+                                                media::fill_placeholders_in_path(path, playlist),
+                                                modifiers,
+                                            ));
+                                    }
+                                    media::Source::Glob { .. } => {}
+                                }
+                                actions
+                                    .push(
+                                        button::icon(match source.order() {
+                                            media::SourceOrder::Random => Icon::Shuffle,
+                                            media::SourceOrder::Sequential => Icon::FormatListNumbered,
+                                        })
+                                        .tooltip(source.order().to_string())
+                                        .on_press(Message::Modal {
+                                            event: Event::EditedSourceOrder {
+                                                index,
+                                                order: source.order().next(),
+                                            },
+                                        }),
+                                    )
                                     .push(
                                         button::icon(Icon::Close)
                                             .on_press(Message::Modal {
@@ -624,18 +643,7 @@ impl Modal {
                                                 },
                                             })
                                             .enabled(settings.sources.len() > 1),
-                                    ),
-                                media::Source::Glob { .. } => {
-                                    Row::new().spacing(10).align_y(alignment::Vertical::Center).push(
-                                        button::icon(Icon::Close)
-                                            .on_press(Message::Modal {
-                                                event: Event::EditedSource {
-                                                    action: EditAction::Remove(index),
-                                                },
-                                            })
-                                            .enabled(settings.sources.len() > 1),
                                     )
-                                }
                             }),
                     );
                 }
@@ -943,6 +951,10 @@ impl Modal {
                 }
                 Event::EditedSourceKind { index, kind } => {
                     settings.sources[index].set_kind(kind);
+                    None
+                }
+                Event::EditedSourceOrder { index, order } => {
+                    settings.sources[index].set_order(order);
                     None
                 }
                 Event::SelectedGridTab { tab: new_tab } => {

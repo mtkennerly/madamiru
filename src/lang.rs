@@ -572,6 +572,10 @@ pub mod state {
         translate("state-random")
     }
 
+    pub fn sequential() -> String {
+        translate("state-sequential")
+    }
+
     pub fn vertical() -> String {
         translate("state-vertical")
     }

@@ -281,6 +281,7 @@ mod tests {
                     sources:
                       - path:
                           path: tmp
+                          order: sequential
                     max_media: 4
                     content_fit: crop
                     orientation: vertical
@@ -294,10 +295,13 @@ mod tests {
         )
         .unwrap();
 
+        let mut source = media::Source::new_path(StrictPath::new("tmp"));
+        source.set_order(media::SourceOrder::Sequential);
+
         assert_eq!(
             Playlist {
                 layout: Layout::Group(Group {
-                    sources: vec![media::Source::new_path(StrictPath::new("tmp"))],
+                    sources: vec![source],
                     max_media: 4,
                     content_fit: ContentFit::Crop,
                     orientation: Orientation::Vertical,

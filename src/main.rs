@@ -202,6 +202,9 @@ fn main() {
             // Do any extra CLI parsing before we detach the console.
             let mut sources = cli::parse_sources(args.sources);
             sources.extend(args.glob.into_iter().map(media::Source::new_glob));
+            for source in &mut sources {
+                source.set_order(args.order);
+            }
 
             #[cfg(target_os = "windows")]
             if std::env::var(crate::prelude::ENV_DEBUG).is_err() {

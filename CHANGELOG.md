@@ -3,6 +3,9 @@
 * Added:
   * Visualizers for audio files, including 9 built-in shaders
     and support to provide your own custom shaders in WGSL.
+  * You can now set a source to sequential mode rather than random.
+    Any media from that source will be played in path/name order.
+    On the CLI, you can also pass `--order sequential`.
 * Changed:
   * On Windows, the application can now load with video support disabled
     when GStreamer is not installed.

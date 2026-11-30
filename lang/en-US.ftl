@@ -88,6 +88,7 @@ state-horizontal = Horizontal
 state-light = Light
 state-off = Off
 state-random = Random
+state-sequential = Sequential
 state-vertical = Vertical
 
 tell-config-is-invalid = The config file is invalid.

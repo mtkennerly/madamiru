@@ -155,7 +155,7 @@ impl App {
 
         let mut playlist_dirty = false;
         let mut playlist_path = sources.first().and_then(|source| match source {
-            media::Source::Path { path } => path
+            media::Source::Path { path, .. } => path
                 .file_extension()
                 .is_some_and(|ext| ext == Playlist::EXTENSION)
                 .then_some(path.clone()),

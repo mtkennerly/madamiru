@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::prelude::StrictPath;
+use crate::{media::SourceOrder, prelude::StrictPath};
 
 use clap::ValueEnum;
 
@@ -83,6 +83,10 @@ pub struct Cli {
     #[clap(long)]
     pub glob: Vec<String>,
 
+    /// Playback order for any sources specified.
+    #[clap(long, value_enum, value_name = "ORDER", default_value_t)]
+    pub order: SourceOrder,
+
     #[clap(subcommand)]
     pub sub: Option<Subcommand>,
 }
@@ -105,6 +109,7 @@ mod tests {
                 config: None,
                 sources: vec![],
                 glob: vec![],
+                order: SourceOrder::Random,
                 sub: None,
             },
         );

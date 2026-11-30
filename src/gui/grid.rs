@@ -215,7 +215,7 @@ impl Grid {
                     player::Update::RelativePositionChanged(_) => {}
                     player::Update::Step { .. } => {}
                     player::Update::EndOfStream => {
-                        let media = collection.one_new(&self.sources, self.active_media());
+                        let media = collection.one_new(&self.sources, self.active_media(), self.players[index].media());
 
                         match media {
                             Some(media) => {
@@ -385,7 +385,7 @@ impl Grid {
                     active.remove(old_media);
                 }
 
-                match collection.one_new(&self.sources, active.iter().collect()) {
+                match collection.one_new(&self.sources, active.iter().collect(), old_media) {
                     Some(new_media) => {
                         if player.swap_media(&new_media, &playback, custom_shaders).is_err() {
                             collection.mark_error(&new_media);
@@ -408,7 +408,7 @@ impl Grid {
     ) -> Result<(), Error> {
         let playback = self.playback(playback);
 
-        let Some(media) = collection.one_new(&self.sources, self.active_media()) else {
+        let Some(media) = collection.one_new(&self.sources, self.active_media(), None) else {
             return Err(Error::NoMediaAvailable);
         };
 
@@ -491,7 +491,8 @@ impl Grid {
                             Some(Update::Step { category, step })
                         }
                         player::Update::EndOfStream => {
-                            let media = collection.one_new(&self.sources, active_media.iter().collect());
+                            let media =
+                                collection.one_new(&self.sources, active_media.iter().collect(), player.media());
 
                             match media {
                                 Some(media) => {
@@ -509,7 +510,8 @@ impl Grid {
                         player::Update::Refresh => {
                             let failed = player.is_error();
 
-                            let media = collection.one_new(&self.sources, active_media.iter().collect());
+                            let media =
+                                collection.one_new(&self.sources, active_media.iter().collect(), player.media());
 
                             match media {
                                 Some(media) => {

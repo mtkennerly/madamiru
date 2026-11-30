@@ -25,21 +25,106 @@ pub enum RefreshContext {
 }
 
 #[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    clap::ValueEnum,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceOrder {
+    #[default]
+    Random,
+    Sequential,
+}
+
+impl SourceOrder {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Random => Self::Sequential,
+            Self::Sequential => Self::Random,
+        }
+    }
+}
+
+impl ToString for SourceOrder {
+    fn to_string(&self) -> String {
+        match self {
+            Self::Random => lang::state::random(),
+            Self::Sequential => lang::state::sequential(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SourceKey {
+    Path(StrictPath),
+    Glob(String),
+}
+
+#[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    Path { path: StrictPath },
-    Glob { pattern: String },
+    Path {
+        path: StrictPath,
+        #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
+        order: SourceOrder,
+    },
+    Glob {
+        pattern: String,
+        #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
+        order: SourceOrder,
+    },
 }
 
 impl Source {
     pub fn new_path(path: StrictPath) -> Self {
-        Self::Path { path }
+        Self::Path {
+            path,
+            order: SourceOrder::default(),
+        }
     }
 
     pub fn new_glob(pattern: String) -> Self {
-        Self::Glob { pattern }
+        Self::Glob {
+            pattern,
+            order: SourceOrder::default(),
+        }
+    }
+
+    pub fn key(&self) -> SourceKey {
+        match self {
+            Self::Path { path, .. } => SourceKey::Path(path.clone()),
+            Self::Glob { pattern, .. } => SourceKey::Glob(pattern.clone()),
+        }
+    }
+
+    pub fn order(&self) -> SourceOrder {
+        match self {
+            Self::Path { order, .. } | Self::Glob { order, .. } => *order,
+        }
+    }
+
+    pub fn set_order(&mut self, value: SourceOrder) {
+        match self {
+            Self::Path { order, .. } | Self::Glob { order, .. } => {
+                *order = value;
+            }
+        }
     }
 
     pub fn kind(&self) -> SourceKind {
@@ -50,45 +135,49 @@ impl Source {
     }
 
     pub fn set_kind(&mut self, kind: SourceKind) {
-        let raw = self.raw();
+        let raw = self.raw().to_string();
+        let order = self.order();
 
         match kind {
             SourceKind::Path => {
-                *self = Self::new_path(StrictPath::new(raw));
+                *self = Self::Path {
+                    path: StrictPath::new(raw),
+                    order,
+                };
             }
             SourceKind::Glob => {
-                *self = Self::new_glob(raw.to_string());
+                *self = Self::Glob { pattern: raw, order };
             }
         }
     }
 
     pub fn path(&self) -> Option<&StrictPath> {
         match self {
-            Self::Path { path } => Some(path),
+            Self::Path { path, .. } => Some(path),
             Self::Glob { .. } => None,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         match self {
-            Self::Path { path } => path.raw_ref().trim().is_empty(),
-            Self::Glob { pattern } => pattern.trim().is_empty(),
+            Self::Path { path, .. } => path.raw_ref().trim().is_empty(),
+            Self::Glob { pattern, .. } => pattern.trim().is_empty(),
         }
     }
 
     pub fn raw(&self) -> &str {
         match self {
-            Self::Path { path } => path.raw_ref(),
-            Self::Glob { pattern } => pattern,
+            Self::Path { path, .. } => path.raw_ref(),
+            Self::Glob { pattern, .. } => pattern,
         }
     }
 
     pub fn reset(&mut self, raw: String) {
         match self {
-            Self::Path { path } => {
+            Self::Path { path, .. } => {
                 path.reset(raw);
             }
-            Self::Glob { pattern } => {
+            Self::Glob { pattern, .. } => {
                 *pattern = raw;
             }
         }
@@ -96,14 +185,16 @@ impl Source {
 
     pub fn fill_placeholders(&self, playlist: &StrictPath) -> Self {
         match self {
-            Self::Path { path } => Self::Path {
+            Self::Path { path, order } => Self::Path {
                 path: fill_placeholders_in_path(path, Some(playlist)),
+                order: *order,
             },
-            Self::Glob { pattern } => Self::Glob {
+            Self::Glob { pattern, order } => Self::Glob {
                 pattern: match pattern.strip_prefix(placeholder::PLAYLIST) {
                     Some(suffix) => format!("{}{}", playlist.render(), suffix),
                     None => pattern.clone(),
                 },
+                order: *order,
             },
         }
     }
@@ -117,6 +208,7 @@ impl Default for Source {
     fn default() -> Self {
         Self::Path {
             path: Default::default(),
+            order: SourceOrder::default(),
         }
     }
 }
@@ -343,7 +435,7 @@ impl Media {
     }
 }
 
-pub type SourceMap = HashMap<Source, HashSet<Media>>;
+pub type SourceMap = HashMap<SourceKey, HashSet<Media>>;
 
 #[derive(Debug, Default, Clone)]
 pub struct Collection {
@@ -357,7 +449,8 @@ impl Collection {
     }
 
     pub fn prune(&mut self, sources: &[Source]) {
-        self.media.retain(|k, _| sources.contains(k));
+        let keys: HashSet<_> = sources.iter().map(Source::key).collect();
+        self.media.retain(|k, _| keys.contains(k));
     }
 
     pub fn mark_error(&mut self, media: &Media) {
@@ -375,7 +468,7 @@ impl Collection {
 
         sources
             .iter()
-            .filter_map(|source| self.media.get(source))
+            .filter_map(|source| self.media.get(&source.key()))
             .all(|known| !known.contains(media))
     }
 
@@ -396,7 +489,7 @@ impl Collection {
                 let original_source = original_source.unwrap_or(source);
 
                 match filled {
-                    Source::Path { path } => {
+                    Source::Path { path, .. } => {
                         if path.is_file() {
                             log::debug!("Source is file: {path:?}");
                             vec![Scan::Identify {
@@ -406,19 +499,46 @@ impl Collection {
                             }]
                         } else if path.is_dir() {
                             log::debug!("Source is directory: {path:?}");
-                            path.joined("*")
-                                .glob()
-                                .into_iter()
-                                .filter(|x| x.is_file())
-                                .map(|file| {
-                                    log::debug!("Found file from directory: {file:?} <- {path:?}");
-                                    Scan::Identify {
-                                        path: file,
-                                        source: original_source.clone(),
-                                        context,
+                            let mut files: Vec<_> =
+                                path.joined("*").glob().into_iter().filter(|x| x.is_file()).collect();
+                            match original_source.order() {
+                                SourceOrder::Random => files
+                                    .into_iter()
+                                    .map(|file| {
+                                        log::debug!("Found file from directory: {file:?} <- {path:?}");
+                                        Scan::Identify {
+                                            path: file,
+                                            source: original_source.clone(),
+                                            context,
+                                        }
+                                    })
+                                    .collect(),
+                                SourceOrder::Sequential => {
+                                    files.sort();
+                                    let mut scans = Vec::with_capacity(files.len());
+                                    let mut found_first = false;
+                                    for file in files {
+                                        log::debug!("Found file from directory: {file:?} <- {path:?}");
+                                        if !found_first {
+                                            if let Some(media) = Media::identify(&file) {
+                                                scans.push(Scan::Found {
+                                                    media,
+                                                    source: original_source.clone(),
+                                                    context,
+                                                });
+                                                found_first = true;
+                                            }
+                                        } else {
+                                            scans.push(Scan::Identify {
+                                                path: file,
+                                                source: original_source.clone(),
+                                                context,
+                                            });
+                                        }
                                     }
-                                })
-                                .collect()
+                                    scans
+                                }
+                            }
                         } else if path.is_symlink() {
                             log::debug!("Source is symlink: {path:?}");
                             match path.interpreted() {
@@ -441,7 +561,7 @@ impl Collection {
                             vec![]
                         }
                     }
-                    Source::Glob { pattern } => StrictPath::new(pattern.clone())
+                    Source::Glob { pattern, .. } => StrictPath::new(pattern.clone())
                         .glob()
                         .into_iter()
                         .map(|file| {
@@ -465,30 +585,90 @@ impl Collection {
     }
 
     pub fn insert(&mut self, source: Source, media: Media) {
-        self.media.entry(source).or_default().insert(media);
+        self.media.entry(source.key()).or_default().insert(media);
     }
 
-    pub fn one_new(&self, sources: &[Source], old: HashSet<&Media>) -> Option<Media> {
+    fn ordered_media(&self, source: &Source) -> Vec<&Media> {
+        let Some(media) = self.media.get(&source.key()) else {
+            return vec![];
+        };
+        let mut items: Vec<_> = media.iter().collect();
+        items.sort_by_key(|m| m.path());
+        items
+    }
+
+    pub fn one_new(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
         use rand::seq::SliceRandom;
 
-        let mut media: Vec<_> = sources
-            .iter()
-            .filter_map(|source| self.media.get(source))
-            .flatten()
-            .unique()
-            .collect();
-        media.shuffle(&mut rand::rng());
+        let is_eligible = |media: &&Media| !self.errored.contains(*media) && !old.contains(*media);
+        let all_sequential = !sources.is_empty()
+            && sources.iter().all(|s| match s.order() {
+                SourceOrder::Random => false,
+                SourceOrder::Sequential => true,
+            });
 
-        media
-            .into_iter()
-            .find(|media| !self.errored.contains(media) && !old.contains(media))
-            .cloned()
+        if let Some(current) = current {
+            for (source_idx, source) in sources.iter().enumerate() {
+                match source.order() {
+                    SourceOrder::Random => continue,
+                    SourceOrder::Sequential => {
+                        let ordered = self.ordered_media(source);
+                        if let Some(pos) = ordered.iter().position(|m| *m == current) {
+                            if let Some(next) = ordered[pos + 1..].iter().find(|m| is_eligible(m)) {
+                                return Some((*next).clone());
+                            }
+                            if all_sequential {
+                                let ordered_sources = sources[source_idx + 1..].iter().chain(&sources[..=source_idx]);
+                                for next_source in ordered_sources {
+                                    if let Some(first) =
+                                        self.ordered_media(next_source).into_iter().find(|m| is_eligible(m))
+                                    {
+                                        return Some(first.clone());
+                                    }
+                                }
+                                return None;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if all_sequential {
+            for source in sources {
+                if let Some(first) = self.ordered_media(source).into_iter().find(|m| is_eligible(m)) {
+                    return Some(first.clone());
+                }
+            }
+            return None;
+        }
+
+        let mut candidates: Vec<&Media> = Vec::new();
+        for source in sources {
+            match source.order() {
+                SourceOrder::Random => {
+                    if let Some(media) = self.media.get(&source.key()) {
+                        candidates.extend(media.iter().filter(|m| is_eligible(m)));
+                    }
+                }
+                SourceOrder::Sequential => {
+                    if let Some(first) = self.ordered_media(source).into_iter().find(|m| is_eligible(m)) {
+                        candidates.push(first);
+                    }
+                }
+            }
+        }
+        candidates = candidates.into_iter().unique().collect();
+        candidates.shuffle(&mut rand::rng());
+
+        candidates.into_iter().next().cloned()
     }
 
     pub fn all_for_sources(&self, sources: &[Source]) -> BTreeSet<&Media> {
         sources
             .iter()
-            .filter_map(|source| self.media.get(source))
+            .filter_map(|source| self.media.get(&source.key()))
             .flatten()
             .unique()
             .collect()
@@ -552,5 +732,111 @@ mod tests {
         let source = Source::new_glob(format!("/{}/foo", placeholder::PLAYLIST));
         let playlist = StrictPath::new("/tmp");
         assert_eq!(source, source.fill_placeholders(&playlist))
+    }
+
+    #[test]
+    fn sequential_source_plays_in_order_and_wraps() {
+        let mut source = Source::new_path(StrictPath::new("/album"));
+        source.set_order(SourceOrder::Sequential);
+
+        let m1 = Media::Image {
+            path: StrictPath::new("/album/01.png"),
+        };
+        let m2 = Media::Image {
+            path: StrictPath::new("/album/02.png"),
+        };
+        let m3 = Media::Image {
+            path: StrictPath::new("/album/03.png"),
+        };
+
+        let mut collection = Collection::default();
+        collection.insert(source.clone(), m3.clone());
+        collection.insert(source.clone(), m1.clone());
+        collection.insert(source.clone(), m2.clone());
+
+        let sources = vec![source];
+
+        assert_eq!(Some(m1.clone()), collection.one_new(&sources, HashSet::new(), None));
+        assert_eq!(
+            Some(m2.clone()),
+            collection.one_new(&sources, HashSet::from([&m1]), Some(&m1))
+        );
+        assert_eq!(
+            Some(m3.clone()),
+            collection.one_new(&sources, HashSet::from([&m2]), Some(&m2))
+        );
+        assert_eq!(
+            Some(m1.clone()),
+            collection.one_new(&sources, HashSet::from([&m3]), Some(&m3))
+        );
+    }
+
+    #[test]
+    fn multiple_sequential_sources_advance_in_source_order() {
+        let mut s1 = Source::new_path(StrictPath::new("/album1"));
+        s1.set_order(SourceOrder::Sequential);
+        let mut s2 = Source::new_path(StrictPath::new("/album2"));
+        s2.set_order(SourceOrder::Sequential);
+
+        let a1 = Media::Image {
+            path: StrictPath::new("/album1/01.png"),
+        };
+        let a2 = Media::Image {
+            path: StrictPath::new("/album1/02.png"),
+        };
+        let b1 = Media::Image {
+            path: StrictPath::new("/album2/01.png"),
+        };
+
+        let mut collection = Collection::default();
+        collection.insert(s1.clone(), a1.clone());
+        collection.insert(s1.clone(), a2.clone());
+        collection.insert(s2.clone(), b1.clone());
+
+        let sources = vec![s1, s2];
+
+        assert_eq!(Some(a1.clone()), collection.one_new(&sources, HashSet::new(), None));
+        assert_eq!(
+            Some(a2.clone()),
+            collection.one_new(&sources, HashSet::from([&a1]), Some(&a1))
+        );
+        assert_eq!(
+            Some(b1.clone()),
+            collection.one_new(&sources, HashSet::from([&a2]), Some(&a2))
+        );
+        assert_eq!(
+            Some(a1.clone()),
+            collection.one_new(&sources, HashSet::from([&b1]), Some(&b1))
+        );
+    }
+
+    #[test]
+    fn mixed_sources_continue_sequential_source_until_finished() {
+        let mut seq = Source::new_path(StrictPath::new("/album"));
+        seq.set_order(SourceOrder::Sequential);
+        let rnd = Source::new_path(StrictPath::new("/random"));
+
+        let a1 = Media::Image {
+            path: StrictPath::new("/album/01.png"),
+        };
+        let a2 = Media::Image {
+            path: StrictPath::new("/album/02.png"),
+        };
+        let r1 = Media::Image {
+            path: StrictPath::new("/random/x.png"),
+        };
+
+        let mut collection = Collection::default();
+        collection.insert(seq.clone(), a1.clone());
+        collection.insert(seq.clone(), a2.clone());
+        collection.insert(rnd.clone(), r1.clone());
+
+        let sources = vec![rnd, seq];
+
+        // While in sequential source, next must be a2.
+        assert_eq!(
+            Some(a2.clone()),
+            collection.one_new(&sources, HashSet::from([&a1]), Some(&a1))
+        );
     }
 }
