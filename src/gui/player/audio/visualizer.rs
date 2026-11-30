@@ -1,10 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use iced::{
     Length, wgpu,
     widget::{self, shader},
 };
-use std::sync::Arc;
 
 use super::fft::{CHROMA_LEN, HISTORY_LEN, SPECTRUM_HISTORY_SIZE, Spectrum};
 use crate::{
@@ -269,8 +268,7 @@ impl shader::Primitive for VisualizerPrimitive {
             for inst in pipeline.instances.values_mut() {
                 if inst.last_shader.as_ref().is_some_and(Shader::is_custom) {
                     inst.particle_frame_counter = 0;
-                    inst.needs_initial_draw = true;
-                    inst.needs_particle_clear = true;
+                    inst.needs_redraw = true;
                 }
             }
         }
@@ -421,7 +419,7 @@ impl shader::Primitive for VisualizerPrimitive {
             instance.blit_bind_groups[1] = make_blit_bg(&instance.views[1]);
 
             instance.size = (w, h);
-            instance.needs_initial_draw = true;
+            instance.needs_redraw = true;
         }
 
         // Redraw immediately if the shader or theme changed while paused.
@@ -433,13 +431,12 @@ impl shader::Primitive for VisualizerPrimitive {
         );
         if instance.last_theme != current_theme {
             instance.last_theme = current_theme;
-            instance.needs_initial_draw = true;
+            instance.needs_redraw = true;
         }
         if instance.last_shader.as_ref() != Some(&self.shader) {
             instance.last_shader = Some(self.shader.clone());
             instance.particle_frame_counter = 0;
-            instance.needs_initial_draw = true;
-            instance.needs_particle_clear = true;
+            instance.needs_redraw = true;
         }
 
         let physical_width = bounds.width * viewport.scale_factor();
@@ -463,24 +460,41 @@ impl shader::Primitive for VisualizerPrimitive {
             bytemuck::cast_slice(&self.spectrum_history),
         );
 
-        if !self.paused || instance.needs_initial_draw {
+        if !self.paused || instance.needs_redraw {
             instance.front = 1 - instance.front;
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("visualizer feedback encoder"),
             });
 
+            if instance.needs_redraw {
+                let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("visualizer feedback clear pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &instance.views[1 - instance.front],
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+            }
+
             if particle_enabled {
-                if instance.needs_particle_clear {
-                    if let Some(pbuf) = instance.particle_buffer.as_ref() {
-                        encoder.clear_buffer(pbuf, 0, None);
-                    }
-                    instance.needs_particle_clear = false;
+                if instance.particle_frame_counter == 0
+                    && let Some(pbuf) = instance.particle_buffer.as_ref()
+                {
+                    encoder.clear_buffer(pbuf, 0, None);
                 }
 
                 let pbg = instance.particle_bind_group.as_ref().unwrap();
                 let pcompute = particle_compute_pipeline.as_ref().unwrap();
 
-                instance.particle_frame_counter += 1;
+                instance.particle_frame_counter = instance.particle_frame_counter.wrapping_add(1).max(1);
                 queue.write_buffer(
                     instance.particle_frame_buffer.as_ref().unwrap(),
                     0,
@@ -529,7 +543,7 @@ impl shader::Primitive for VisualizerPrimitive {
                 }
             }
             queue.submit(Some(encoder.finish()));
-            instance.needs_initial_draw = false;
+            instance.needs_redraw = false;
         }
     }
 
@@ -561,8 +575,7 @@ pub struct InstanceBuffers {
     blit_bind_groups: [wgpu::BindGroup; 2],
     size: (u32, u32),
     front: usize,
-    needs_initial_draw: bool,
-    needs_particle_clear: bool,
+    needs_redraw: bool,
     last_theme: ([f32; 4], [f32; 4], [f32; 4], u32),
     last_shader: Option<Shader>,
     particle_buffer: Option<wgpu::Buffer>,
@@ -933,8 +946,7 @@ impl VisualizerPipeline {
                 blit_bind_groups: [blit_bg0, blit_bg1],
                 size: (w, h),
                 front: 0,
-                needs_initial_draw: true,
-                needs_particle_clear: false,
+                needs_redraw: true,
                 last_theme: ([0.0; 4], [0.0; 4], [0.0; 4], 0),
                 last_shader: None,
                 particle_buffer: None,
