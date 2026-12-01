@@ -2,6 +2,9 @@
 // A 12-sector harmonic instrument driven by live pitch-class energy.
 // Combines radial wedges, backlit inner sectors, pairwise chord constellations,
 // and a 360-degree von Mises harmonic center lens.
+// `vis_uniforms.seed` varies dial orientation, spin direction, ring proportion,
+// and lens curvature per track, while flatness, stereo width, and treble refine
+// lens glow, chord lift, and rim sparkle.
 // Adapts to dark themes (luminous instrument) and light themes (ink astrolabe),
 // anchored to the active accent hue.
 
@@ -13,8 +16,7 @@ fn pitch_color(pc_norm: f32, centroid: f32) -> vec3<f32> {
 
 // Continuous 360-degree circular Gaussian (von Mises) projection of vis_audio.chroma[12],
 // returning vec2(radius, dr_dangle) for analytic slope-corrected anti-aliasing.
-fn lens_chroma_r(ang: f32, base_r: f32, max_dev: f32, energy_scale: f32) -> vec2<f32> {
-    let kappa = 7.0;
+fn lens_chroma_r(ang: f32, base_r: f32, max_dev: f32, energy_scale: f32, kappa: f32) -> vec2<f32> {
     var num = 0.0;
     var dnum = 0.0;
     var den = 0.0;
@@ -48,19 +50,30 @@ fn lens_chroma_r(ang: f32, base_r: f32, max_dev: f32, energy_scale: f32) -> vec2
 fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let rms = clamp(vis_uniforms.rms, 0.0, 1.5);
     let bass = clamp(vis_uniforms.bass, 0.0, 1.5);
+    let treble = clamp(vis_uniforms.treble, 0.0, 1.5);
     let centroid = clamp(vis_uniforms.centroid, 0.0, 1.0);
+    let flatness = clamp(vis_uniforms.flatness, 0.0, 1.0);
     let flux = clamp(vis_uniforms.flux, 0.0, 1.0);
     let energy_smooth = clamp(vis_uniforms.energy_smooth, 0.0, 1.0);
+    let stereo_width = clamp(vis_uniforms.stereo_width, 0.0, 1.0);
     let activity = smoothstep(0.002, 0.028, rms);
     let kick = clamp(vis_uniforms.beat_pulse, 0.0, 1.0) * activity;
     let is_light = vis_is_light();
+
+    // Per-track dial orientation, spin direction, and instrument proportions.
+    let s_raw = vis_uniforms.seed * 61.37;
+    let seed_ang = vis_hash11(s_raw + 5.7) * VIS_TAU;
+    let seed_dir = select(-1.0, 1.0, vis_hash11(s_raw + 33.1) > 0.5);
+    let seed_inner_ratio = mix(0.39, 0.47, vis_hash11(s_raw + 47.9));
+    let seed_kappa = mix(5.5, 9.0, vis_hash11(s_raw + 71.3));
 
     let p_raw = vis_iso_pos(in.uv);
     let px = vis_px();
     let bg = vis_theme_backdrop(in.uv);
 
     // Seek-locked dial rotation that halts cleanly in silence.
-    let dial_angle = vis_uniforms.progress * 3.0 + vis_uniforms.energy_time * 0.14;
+    let dial_angle = seed_ang
+        + seed_dir * (vis_uniforms.progress * 3.0 + vis_uniforms.energy_time * 0.14);
     let p = vis_rot2(dial_angle) * p_raw;
 
     let r = length(p);
@@ -70,7 +83,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let beat_breath = pow(1.0 - vis_uniforms.beat_phase, 2.5)
         * smoothstep(0.01, 0.12, energy_smooth);
     let dial_r = 0.64 + bass * 0.045 + beat_breath * 0.022;
-    let inner_r = dial_r * (0.43 + bass * 0.08 + kick * 0.03 + energy_smooth * 0.10);
+    let inner_r = dial_r * (seed_inner_ratio + bass * 0.08 + kick * 0.03 + energy_smooth * 0.10);
     let max_petal_r = dial_r + 0.27;
 
     let has_dom = vis_uniforms.dominant_pitch >= 0 && activity > 0.05;
@@ -111,7 +124,8 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let pc_draw = select(pc_col, max(vec3<f32>(1.0) - pc_col * 0.85, vec3<f32>(0.10)), is_light);
     acc += pc_draw * (in_inner_sector * inner_wash);
     acc += pc_draw
-        * (in_petal * (0.14 + 0.34 * c_val + 0.18 * is_dom) + tip_arc * (0.85 + 0.45 * is_dom));
+        * (in_petal * (0.14 + 0.34 * c_val + 0.18 * is_dom)
+            + tip_arc * (0.85 + 0.45 * is_dom + 0.35 * treble));
 
     // # Dividing Spokes & Rings
     let adj_idx = select((sector_idx + 11u) % 12u, (sector_idx + 1u) % 12u, sector_loc >= 0.0);
@@ -162,14 +176,14 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let ring_base = inner_r * (0.40 + bass * 0.08 + kick * 0.05);
     let max_dev = max(inner_r - ring_base - px * 5.0, 0.02);
     let energy_scale = activity * (0.35 + 0.65 * clamp(rms * 2.2, 0.0, 1.0));
-
-    let lc = lens_chroma_r(ang, ring_base, max_dev, energy_scale);
+    let lc = lens_chroma_r(ang, ring_base, max_dev, energy_scale, seed_kappa);
     let slope_corr = sqrt(1.0 + pow(lc.y / max(lc.x, 0.04), 2.0));
     let d_wave = abs(r - lc.x) / slope_corr;
 
-    let wave_w = px * (1.10 + kick * 0.40);
+    let wave_w = px * (1.10 + kick * 0.40 + flatness * 0.30);
     let wave_core = 1.0 - smoothstep(wave_w * 0.45, wave_w * 1.55, d_wave);
-    let wave_glow = exp(-d_wave / max(px * 7.0, 0.013)) * (0.16 + 0.32 * activity + 0.18 * kick);
+    let wave_glow = exp(-d_wave / max(px * (7.0 + flatness * 2.5), 0.013))
+        * (0.16 + 0.32 * activity + 0.18 * kick);
     let local_raw = mix(dom_col, pitch_color(u_ang, centroid), 0.55);
     let wave_raw = mix(ring_tint, local_raw, 0.82 * activity);
     let local_draw = select(
@@ -215,10 +229,11 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
         let node_r = 0.012 + e * 0.014 + select(0.0, 0.008, has_dom && i == dom_idx);
         let node_core = 1.0 - smoothstep(node_r * 0.55, node_r + px * 1.5, d_node);
         let node_glow = exp(-d_node / max(0.030 + e * 0.022, 1e-4)) * (0.16 + 0.48 * e);
-        acc += nd * (node_core * (0.35 + 0.85 * e) + node_glow);
+        acc += nd * (node_core * (0.35 + 0.85 * e + 0.30 * treble) + node_glow);
     }
 
     if activity > 0.05 {
+        let chord_lift = 0.86 + 0.30 * stereo_width;
         for(var i: u32 = 0u; i < 11u; i = i + 1u) {
             let ei = node_e[i];
             if ei <= 0.30 {
@@ -241,7 +256,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
                 let seg_core = 1.0 - smoothstep(line_w * 0.35, line_w * 1.45, d_seg);
                 let seg_glow = exp(-d_seg / max(px * 5.5, 0.010)) * 0.20;
                 let chord_col = mix(node_col[i], node_col[j], 0.5);
-                acc += chord_col * (seg_core * 0.78 + seg_glow) * strength;
+                acc += chord_col * (seg_core * 0.78 + seg_glow) * strength * chord_lift;
             }
         }
     }
