@@ -58,9 +58,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let expand    = 1.0 - dt * (0.28 * bass + 0.10 * rms);
     let twist     = dt * (0.08 * mids);
     let warped_uv = vis_rot2(-twist) * ((in.uv - 0.5) * expand) + 0.5;
-    let prev_raw  = textureSample(vis_prev_frame, vis_prev_sampler, warped_uv);
-    // Avoid a dark flash on frame 1 when the feedback texture is initially cleared to 0.
-    let prev_rgb  = select(bg, prev_raw.rgb, prev_raw.a > 0.5);
+    let prev_rgb  = vis_sample_prev(warped_uv, bg);
 
     // Radial ripples and 64 spectrum rays.
     let r       = length(p);
@@ -89,7 +87,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let ang        = acos(clamp(-rp.y / max(r, 1e-5), -1.0, 1.0));
     let bin_f      = clamp((ang / VIS_PI) * 63.0, 0.0, 63.0);
     let bin_i      = u32(round(bin_f));
-    let spec_mag   = clamp(vis_spectrum[bin_i], 0.0, 1.5);
+    let spec_mag   = clamp(vis_audio.spectrum[bin_i], 0.0, 1.5);
 
     let tick_phase = abs(fract(bin_f + 0.5) - 0.5);
     let tick_aa    = clamp(px / max(r * (VIS_PI / 63.0), 1e-4), 0.02, 0.22);
@@ -117,9 +115,9 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     var halo_acc = 0.0;
     var vel_acc  = 0.0;
 
-    var prev_pt = stereo_to_xy(vis_waveform[0u], gain, tube_limit);
+    var prev_pt = stereo_to_xy(vis_audio.waveform[0u], gain, tube_limit);
     for (var i = 1u; i < VIS_WAVE_LEN; i = i + 1u) {
-        let curr_pt = stereo_to_xy(vis_waveform[i], gain, tube_limit);
+        let curr_pt = stereo_to_xy(vis_audio.waveform[i], gain, tube_limit);
         let bmin    = min(prev_pt, curr_pt) - vec2<f32>(halo_r * 3.0);
         let bmax    = max(prev_pt, curr_pt) + vec2<f32>(halo_r * 3.0);
 

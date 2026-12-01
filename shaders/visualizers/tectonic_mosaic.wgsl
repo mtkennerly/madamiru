@@ -5,28 +5,6 @@
 // smoothed bass recoil, and wide glowing fault seams.
 // Spatial frequency mapping: center = bass, mid-ring = mids, outer = highs.
 
-// 4-frame smoothed spectrum lookup for punchy response without 60 Hz strobing.
-fn sample_spectrum_4(bin_t: f32) -> f32 {
-    let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
-    let b0 = u32(floor(bf));
-    let b1 = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
-    let f  = fract(bf);
-
-    var acc = 0.0;
-    for (var frame: u32 = 0u; frame < 4u; frame = frame + 1u) {
-        let base = frame * VIS_SPECTRUM_LEN;
-        acc += mix(vis_spectrum_history[base + b0], vis_spectrum_history[base + b1], f);
-    }
-    return acc * 0.25;
-}
-
-fn sample_chroma(t: f32) -> f32 {
-    let cf = fract(t) * 12.0;
-    let i0 = u32(floor(cf)) % 12u;
-    let i1 = (i0 + 1u) % 12u;
-    return mix(vis_chroma[i0], vis_chroma[i1], fract(cf));
-}
-
 // Returns vec2(wave_swell, shockwave_front) at a grid position.
 fn seismic_wave(grid_pos: vec2<f32>, scale: f32) -> vec2<f32> {
     let r     = length(grid_pos) / scale;
@@ -158,10 +136,10 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
 
     let bin_t      = clamp(pow(radial_t, 1.25) * 0.72 + (plate_hash.x - 0.5) * 0.08, 0.0, 0.85);
     let eq_boost   = mix(1.0, 2.8, radial_t);
-    let plate_spec = sample_spectrum_4(bin_t) * eq_boost;
+    let plate_spec = vis_sample_spectrum_smooth(bin_t) * eq_boost;
 
     let ang_t      = fract(atan2(plate_pos.y, plate_pos.x) / VIS_TAU + 0.5);
-    let plate_note = clamp(sample_chroma(ang_t), 0.0, 1.2);
+    let plate_note = clamp(vis_sample_chroma(ang_t), 0.0, 1.2);
 
     let sw_here    = seismic_wave(best_cell + vec2<f32>(0.5), scale);
     let wave_here  = sw_here.x;
@@ -171,7 +149,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let plate_energy = smoothstep(0.08, 0.82, raw_e) * (1.25 + 0.45 * heavy) * activity;
 
     // # Theme-Anchored Palette
-    let pitch_shift = select(0.0, vis_uniforms.dominant_pitch / 12.0, vis_uniforms.dominant_pitch >= 0.0);
+    let pitch_shift = select(0.0, f32(vis_uniforms.dominant_pitch) / 12.0, vis_uniforms.dominant_pitch >= 0);
     let hue_mix     = clamp(centroid * 0.78 + pitch_shift * 0.22, 0.0, 1.0);
     let accent      = vis_theme_accent();
 

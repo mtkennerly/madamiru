@@ -24,22 +24,18 @@ var<workgroup> wg_bin_f: array<f32, 64>;
 var<workgroup> wg_target: vec4<f32>; // (gm [0..6], gdn [0..5], ga [0..12), gbeta [0..3])
 var<workgroup> wg_total_e: f32;
 
-// # Lattice Cell & Motion Packing (p.z + p.w)
-// p.z: top 14 bits = luminance [0.25, 0.96];
-//      bottom 18 bits = companded 7-bit vx, 7-bit vy, 4-bit debounce counter.
-// p.w: fixed exponent 127 + 4-bit magic tag (0xA) + 7-bit seed tag +
-//      12-bit latched lattice cell (lm:3, ldn:3, la:4, lbeta:2).
-struct MotionState {
-    vel: vec2<f32>,
-    debounce: u32,
-}
-
+// # Particle Lattice & Motion State (`p.vel` + `p.state`)
+// p.vel:   exact grain velocity (plate units / sec)
+// p.color: linear RGBA (`vis_particle_default_color()`, alpha = grain brightness)
+// p.state: vec4(lm, ldn, la * 4 + lbeta, (seed_tag + 1) * 16 + debounce)
+//          `state.w == 0.0` indicates a freshly cleared / uninitialized particle.
 struct CellState {
     lm: u32,       // 0..6  -> m1 = 0.5 + lm * 0.5
     ldn: u32,      // 0..5  -> n1 = m1 + 0.5 + ldn * 0.5
     la: u32,       // 0..11 -> alpha = (la + 0.5) * VIS_PI / 12
     lbeta: u32,    // 0..3  -> beta = lbeta * 0.24 rad
     seed_tag: u32, // 0..127
+    debounce: u32, // 0..15
     valid: bool,
 }
 
@@ -47,57 +43,33 @@ fn current_seed_tag() -> u32 {
     return u32(floor(clamp(vis_uniforms.seed, 0.0, 0.9999) * 127.0)) & 127u;
 }
 
-fn quant_vel7(v: f32) -> u32 {
-    let n = clamp(v / MAX_SPEED, -1.0, 1.0);
-    let c = sign(n) * sqrt(abs(n));
-    return u32(round(c * 63.0 + 63.0)) & 127u;
+fn grain_color(lum: f32) -> vec4<f32> {
+    let a = select(lum, min(lum * 0.80, 1.0), vis_is_light());
+    return vec4<f32>(vis_particle_default_color(), clamp(a, 0.0, 1.0));
 }
 
-fn dequant_vel7(q: u32) -> f32 {
-    let u = (f32(q) - 63.0) / 63.0;
-    return sign(u) * u * u * MAX_SPEED;
+fn pack_state(lm: u32, ldn: u32, la: u32, lbeta: u32, seed_tag: u32, debounce: u32) -> vec4<f32> {
+    return vec4<f32>(
+        f32(lm),
+        f32(ldn),
+        f32((la % 12u) * 4u + (lbeta & 3u)),
+        f32(((seed_tag & 127u) + 1u) * 16u + (debounce & 15u)),
+    );
 }
 
-fn pack_z(lum: f32, vel: vec2<f32>, debounce: u32) -> f32 {
-    let lum_hi = bitcast<u32>(clamp(lum, 0.25, 0.96)) & 0xFFFC0000u;
-    let vx_q   = quant_vel7(vel.x);
-    let vy_q   = quant_vel7(vel.y);
-    let db_q   = debounce & 15u;
-    let bits   = lum_hi | (db_q << 14u) | (vy_q << 7u) | vx_q;
-    return bitcast<f32>(bits);
-}
-
-fn unpack_z(z_val: f32) -> MotionState {
-    let bits     = bitcast<u32>(z_val);
-    let vx_q     = bits & 127u;
-    let vy_q     = (bits >> 7u) & 127u;
-    let debounce = (bits >> 14u) & 15u;
-    return MotionState(vec2<f32>(dequant_vel7(vx_q), dequant_vel7(vy_q)), debounce);
-}
-
-fn pack_w(lm: u32, ldn: u32, la: u32, lbeta: u32, seed_tag: u32) -> f32 {
-    let payload = (lm & 7u)
-                | ((ldn & 7u) << 3u)
-                | ((la & 15u) << 6u)
-                | ((lbeta & 3u) << 10u)
-                | ((seed_tag & 127u) << 12u);
-    let bits = (127u << 23u) | (0xAu << 19u) | payload;
-    return bitcast<f32>(bits);
-}
-
-fn unpack_w(w_val: f32) -> CellState {
-    let bits  = bitcast<u32>(w_val);
-    let exp   = (bits >> 23u) & 511u;
-    let magic = (bits >> 19u) & 15u;
-    if (exp != 127u || magic != 0xAu) {
-        return CellState(1u, 1u, 3u, 0u, 0u, false);
+fn unpack_state(s: vec4<f32>) -> CellState {
+    let w = u32(round(max(s.w, 0.0)));
+    if (w < 16u) {
+        return CellState(1u, 1u, 3u, 0u, 0u, 0u, false);
     }
-    let lm       = min(bits & 7u, 6u);
-    let ldn      = min((bits >> 3u) & 7u, 5u);
-    let la       = ((bits >> 6u) & 15u) % 12u;
-    let lbeta    = (bits >> 10u) & 3u;
-    let seed_tag = (bits >> 12u) & 127u;
-    return CellState(lm, ldn, la, lbeta, seed_tag, true);
+    let lm       = min(u32(round(max(s.x, 0.0))), 6u);
+    let ldn      = min(u32(round(max(s.y, 0.0))), 5u);
+    let ab       = u32(round(max(s.z, 0.0)));
+    let la       = (ab / 4u) % 12u;
+    let lbeta    = ab & 3u;
+    let seed_tag = ((w / 16u) - 1u) & 127u;
+    let debounce = w & 15u;
+    return CellState(lm, ldn, la, lbeta, seed_tag, debounce, true);
 }
 
 fn plate_drive() -> f32 {
@@ -106,30 +78,30 @@ fn plate_drive() -> f32 {
     return pow(clamp(level * 3.1, 0.0, 1.0), 0.62) * gate;
 }
 
-// Exact FFT bin geometry matching the audio engine.
-fn bin_edge(k: u32) -> f32 {
-    let t = f32(k) / 64.0;
-    return min(1.0 + f32(k) + round(t * t * 447.0), 512.0);
-}
-
-// Short-window (~110ms) perceptually equalized energy and center frequency per bin.
+// Short-window (~110ms) perceptually equalized energy and center frequency per bin,
+// matching the audio engine's quadratic FFT bin mapping and active track sample rate.
 fn eval_bin_short(b: u32) -> vec2<f32> {
     if (b >= 52u) {
         return vec2<f32>(0.0, 16000.0);
     }
-    let s0    = min(bin_edge(b), 511.0);
-    let s1    = min(max(bin_edge(b + 1u), s0 + 1.0), 512.0);
-    let width = s1 - s0;
-    let c_idx = 0.5 * (s0 + s1 - 1.0);
-    let freq  = c_idx * 46.875; // 48000 / 1024
+    let sr      = max(vis_uniforms.sample_rate, 1.0);
+    let max_bin = clamp(round((22000.0 / sr) * 1024.0), f32(VIS_SPECTRUM_LEN + 1u), 512.0);
+    let extra   = max(max_bin - f32(VIS_SPECTRUM_LEN + 1u), 0.0);
+    let t0      = f32(b) / 64.0;
+    let t1      = f32(b + 1u) / 64.0;
+    let s0      = min(1.0 + f32(b) + round(t0 * t0 * extra), max_bin - 1.0);
+    let s1      = min(max(1.0 + f32(b + 1u) + round(t1 * t1 * extra), s0 + 1.0), max_bin);
+    let width   = s1 - s0;
+    let c_idx   = 0.5 * (s0 + s1 - 1.0);
+    let freq    = c_idx * (sr / 1024.0);
 
-    let raw = vis_spectrum_history[0u * VIS_SPECTRUM_LEN + b] * 0.26
-            + vis_spectrum_history[1u * VIS_SPECTRUM_LEN + b] * 0.22
-            + vis_spectrum_history[2u * VIS_SPECTRUM_LEN + b] * 0.18
-            + vis_spectrum_history[3u * VIS_SPECTRUM_LEN + b] * 0.14
-            + vis_spectrum_history[4u * VIS_SPECTRUM_LEN + b] * 0.10
-            + vis_spectrum_history[5u * VIS_SPECTRUM_LEN + b] * 0.06
-            + vis_spectrum_history[6u * VIS_SPECTRUM_LEN + b] * 0.04;
+    let raw = vis_audio.spectrum_history[0u * VIS_SPECTRUM_LEN + b] * 0.26
+            + vis_audio.spectrum_history[1u * VIS_SPECTRUM_LEN + b] * 0.22
+            + vis_audio.spectrum_history[2u * VIS_SPECTRUM_LEN + b] * 0.18
+            + vis_audio.spectrum_history[3u * VIS_SPECTRUM_LEN + b] * 0.14
+            + vis_audio.spectrum_history[4u * VIS_SPECTRUM_LEN + b] * 0.10
+            + vis_audio.spectrum_history[5u * VIS_SPECTRUM_LEN + b] * 0.06
+            + vis_audio.spectrum_history[6u * VIS_SPECTRUM_LEN + b] * 0.04;
 
     let eq = sqrt(width) * min(pow(freq / 150.0, 0.52), 5.5);
     let e  = pow(clamp(max(raw - NOISE_FLOOR, 0.0) * eq * 1.35, 0.0, 2.5), 0.75);
@@ -309,17 +281,17 @@ fn sim(
     workgroupBarrier();
 
     let id = gid.x;
-    if (id >= VIS_PARTICLE_COUNT) {
+    if (id >= vis_particle_count()) {
         return;
     }
 
     var p       = vis_particles[id];
     let bounds  = vis_bounds();
     let cur_tag = current_seed_tag();
-    var cell    = unpack_w(p.w);
+    var cell    = unpack_state(p.state);
 
-    // Pour sand evenly across the viewport on frame 1 or track change.
-    if (p.z <= 0.0 || !cell.valid || cell.seed_tag != cur_tag) {
+    // Pour sand evenly across the viewport on frame 0 or track change.
+    if (!cell.valid || cell.seed_tag != cur_tag) {
         let r       = vis_rand3(id, bitcast<u32>(vis_uniforms.seed) ^ 0x51ED270Bu);
         let pos     = (r.xy * 2.0 - vec2<f32>(1.0)) * bounds;
         var init_m  = 1u;
@@ -333,34 +305,36 @@ fn sim(
             init_b  = min(u32(round(wg_target.w)), 3u);
         }
         let init_lum = 0.32 + 0.14 * r.z;
-        vis_particles[id] = vec4<f32>(
+        vis_particles[id] = VisParticle(
             vis_iso_to_particle(pos),
-            pack_z(init_lum, vec2<f32>(0.0), 0u),
-            pack_w(init_m, init_dn, init_a, init_b, cur_tag),
+            vec2<f32>(0.0),
+            grain_color(init_lum),
+            pack_state(init_m, init_dn, init_a, init_b, cur_tag, 0u),
         );
         return;
     }
 
     let dt       = vis_uniforms.dt;
     let drive    = plate_drive();
-    let mot      = unpack_z(p.z);
-    var vel      = mot.vel;
-    var debounce = mot.debounce;
-    var pos      = vis_particle_to_iso(p.xy);
+    var vel      = p.vel;
+    var debounce = cell.debounce;
+    var pos      = vis_particle_to_iso(p.pos);
 
     // Immediately brake residual motion on brief breaks or silence.
     if (drive <= 0.002) {
+        let grain_id = fract(f32(id) * 0.61803399);
+        let rest_lum = 0.30 + 0.14 * grain_id;
         if (dot(vel, vel) < 1e-4) {
+            vis_particles[id].color = grain_color(rest_lum);
             return;
         }
         vel *= exp(-32.0 * dt);
         pos  = clamp(pos + vel * dt, -bounds, bounds);
-        let grain_id = fract(f32(id) * 0.61803399);
-        let rest_lum = 0.30 + 0.14 * grain_id;
-        vis_particles[id] = vec4<f32>(
+        vis_particles[id] = VisParticle(
             vis_iso_to_particle(pos),
-            pack_z(rest_lum, vel, debounce),
-            pack_w(cell.lm, cell.ldn, cell.la, cell.lbeta, cur_tag),
+            vel,
+            grain_color(rest_lum),
+            pack_state(cell.lm, cell.ldn, cell.la, cell.lbeta, cur_tag, debounce),
         );
         return;
     }
@@ -412,7 +386,7 @@ fn sim(
     let grain_id  = fract(f32(id) * 0.61803399);
     let lightness = 0.72 + 0.56 * grain_id;
 
-    let r        = vis_rand3(id, vis_particle_frame_counter);
+    let r        = vis_rand3(id, vis_uniforms.frame);
     let ang      = r.x * VIS_TAU;
     let rand_dir = vec2<f32>(cos(ang), sin(ang));
 
@@ -455,10 +429,11 @@ fn sim(
     let motion_t  = clamp(spd * 0.48 + amp * 0.28, 0.0, 1.0);
     let grain_lum = clamp(mix(0.30 + 0.14 * grain_id, 0.40 + 0.12 * grain_id, motion_t), 0.26, 0.56);
 
-    vis_particles[id] = vec4<f32>(
+    vis_particles[id] = VisParticle(
         vis_iso_to_particle(pos),
-        pack_z(grain_lum, vel, debounce),
-        pack_w(cell.lm, cell.ldn, cell.la, cell.lbeta, cur_tag),
+        vel,
+        grain_color(grain_lum),
+        pack_state(cell.lm, cell.ldn, cell.la, cell.lbeta, cur_tag, debounce),
     );
 }
 

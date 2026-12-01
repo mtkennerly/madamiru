@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use crate::{
     lang,
@@ -7,24 +7,73 @@ use crate::{
 };
 
 const DIRECTIVE_PREFIX: &str = "// @vis";
+const DEFAULT_PARTICLE_COUNT: u32 = 200_000;
+const MAX_PARTICLE_COUNT: u32 = 500_000;
+
+/// Parsed `// @vis` header directives for a visualizer shader.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Metadata {
+    pub display_name: Option<String>,
+    pub particles: Option<u32>,
+}
+
+impl Metadata {
+    pub fn parse(source: &str) -> Self {
+        let mut meta = Self::default();
+
+        for line in source.lines() {
+            let Some(rest) = line.trim().strip_prefix(DIRECTIVE_PREFIX) else {
+                continue;
+            };
+            // Require whitespace or end-of-line after `// @vis` so we don't match e.g. `// @visualizer`.
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                continue;
+            }
+            let body = rest.trim();
+            if body.is_empty() {
+                continue;
+            }
+
+            if let Some((key, value)) = body.split_once(':') {
+                let key = key.trim();
+                let value = value.trim();
+                match key {
+                    "name" => {
+                        if meta.display_name.is_none() && !value.is_empty() {
+                            meta.display_name = Some(value.to_string());
+                        }
+                    }
+                    "particles" => match value.parse::<u32>() {
+                        Ok(count) if count > 0 => {
+                            let clamped = count.min(MAX_PARTICLE_COUNT);
+                            if clamped != count {
+                                log::warn!(
+                                    "Shader particle count {count} exceeds maximum {MAX_PARTICLE_COUNT}; clamping"
+                                );
+                            }
+                            meta.particles = Some(clamped);
+                        }
+                        _ => {
+                            log::warn!("Ignoring invalid `// @vis particles:` value '{value}'");
+                        }
+                    },
+                    _ => {
+                        // Unknown directives are ignored for forward compatibility.
+                    }
+                }
+            } else if body == "particles" {
+                meta.particles.get_or_insert(DEFAULT_PARTICLE_COUNT);
+            }
+        }
+
+        meta
+    }
+}
 
 #[derive(Clone, Debug)]
 struct CustomShader {
-    display_name: Option<String>,
+    metadata: Metadata,
     source: Arc<str>,
-}
-
-fn parse_display_name(source: &str) -> Option<String> {
-    source.lines().find_map(|line| {
-        let rest = line.trim().strip_prefix(DIRECTIVE_PREFIX)?;
-        let (key, value) = rest.trim().split_once(':')?;
-        if key.trim() == "name" {
-            let title = value.trim();
-            (!title.is_empty()).then(|| title.to_string())
-        } else {
-            None
-        }
-    })
 }
 
 /// Registry of user-supplied `.wgsl` shaders loaded from `<config_dir>/shaders/`.
@@ -66,20 +115,20 @@ impl CustomShaders {
                         if !is_wgsl {
                             continue;
                         }
-                        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
                             continue;
                         };
-                        let name = stem.trim();
-                        if name.is_empty() {
+                        let id = file_name.trim();
+                        if id.is_empty() {
                             continue;
                         }
                         match std::fs::read_to_string(&path) {
                             Ok(source) => {
-                                let display_name = parse_display_name(&source);
+                                let metadata = Metadata::parse(&source);
                                 found.insert(
-                                    name.to_string(),
+                                    id.to_string(),
                                     CustomShader {
-                                        display_name,
+                                        metadata,
                                         source: Arc::<str>::from(source),
                                     },
                                 );
@@ -108,22 +157,29 @@ impl CustomShaders {
         self.entries.is_empty()
     }
 
-    pub fn contains(&self, name: &str) -> bool {
-        self.entries.contains_key(name)
+    pub fn contains(&self, id: &str) -> bool {
+        self.entries.contains_key(id)
     }
 
-    pub fn get(&self, name: &str) -> Option<Arc<str>> {
-        self.entries.get(name).map(|entry| entry.source.clone())
+    pub fn get(&self, id: &str) -> Option<Arc<str>> {
+        self.entries.get(id).map(|entry| entry.source.clone())
     }
 
     /// Plain display name (uses `// @vis name:` if present, otherwise the file stem).
     pub fn display_name(&self, shader: &Shader) -> String {
         match shader {
-            Shader::Custom(stem) => self
+            Shader::Custom(id) => self
                 .entries
-                .get(stem)
-                .and_then(|entry| entry.display_name.clone())
-                .unwrap_or_else(|| stem.clone()),
+                .get(id)
+                .and_then(|entry| entry.metadata.display_name.clone())
+                .unwrap_or_else(|| {
+                    Path::new(id)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id.as_str())
+                        .to_string()
+                }),
             builtin => builtin.to_string(),
         }
     }
@@ -147,5 +203,35 @@ impl CustomShaders {
             .cloned()
             .chain(self.entries.keys().cloned().map(Shader::Custom))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_vis_directives() {
+        let src = r#"
+            // @vis name: My Cool Shader
+            // @vis particles: 50000
+            // @vis future_feature: foo
+            // @visualizer ignored
+        "#;
+        let meta = Metadata::parse(src);
+        assert_eq!(meta.display_name.as_deref(), Some("My Cool Shader"));
+        assert_eq!(meta.particles, Some(50_000));
+    }
+
+    #[test]
+    fn parses_bare_particles_flag_and_clamps_max() {
+        let bare = Metadata::parse("// @vis particles\n");
+        assert_eq!(bare.particles, Some(DEFAULT_PARTICLE_COUNT));
+
+        let huge = Metadata::parse("// @vis particles: 9999999\n");
+        assert_eq!(huge.particles, Some(MAX_PARTICLE_COUNT));
+
+        let invalid = Metadata::parse("// @vis particles: 0\n");
+        assert_eq!(invalid.particles, None);
     }
 }

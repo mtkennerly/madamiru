@@ -14,10 +14,10 @@ fn sample_history_smooth(age_t: f32) -> vec4<f32> {
     let t2 = t * t;
     let t3 = t2 * t;
 
-    let h0 = vis_history[u32(clamp(i - 1, 0, max_idx))];
-    let h1 = vis_history[u32(clamp(i,     0, max_idx))];
-    let h2 = vis_history[u32(clamp(i + 1, 0, max_idx))];
-    let h3 = vis_history[u32(clamp(i + 2, 0, max_idx))];
+    let h0 = vis_audio.history[u32(clamp(i - 1, 0, max_idx))];
+    let h1 = vis_audio.history[u32(clamp(i,     0, max_idx))];
+    let h2 = vis_audio.history[u32(clamp(i + 1, 0, max_idx))];
+    let h3 = vis_audio.history[u32(clamp(i + 2, 0, max_idx))];
 
     let w0 = (1.0 - 3.0 * t + 3.0 * t2 - t3) / 6.0;
     let w1 = (4.0 - 6.0 * t2 + 3.0 * t3) / 6.0;

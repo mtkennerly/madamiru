@@ -1,6 +1,6 @@
 // Shimmer Lattice
 // Full-viewport triangular Tonnetz pitch lattice where every vertex is one of
-// the 12 pitch classes in `vis_chroma`.
+// the 12 pitch classes in `vis_audio.chroma`.
 // Upward triangles represent major triads; downward triangles represent minor triads.
 // Adapts to dark themes (crystalline glow) and light themes (stained vellum).
 
@@ -88,9 +88,9 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let p1 = tonnetz_pitch(q1, r1);
     let p2 = tonnetz_pitch(q2, r2);
 
-    let c0 = clamp(vis_chroma[p0], 0.0, 1.5);
-    let c1 = clamp(vis_chroma[p1], 0.0, 1.5);
-    let c2 = clamp(vis_chroma[p2], 0.0, 1.5);
+    let c0 = clamp(vis_audio.chroma[p0], 0.0, 1.5);
+    let c1 = clamp(vis_audio.chroma[p1], 0.0, 1.5);
+    let c2 = clamp(vis_audio.chroma[p2], 0.0, 1.5);
 
     let raw0 = harmonic_color(p0, centroid);
     let raw1 = harmonic_color(p1, centroid);

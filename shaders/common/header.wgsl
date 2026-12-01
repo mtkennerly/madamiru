@@ -4,17 +4,20 @@
 // and prefixed helper functions (`vis_*`).
 // Shaders only need to define `@fragment fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32>`.
 //
-// Normalization and frequency notes:
-// - `vis_spectrum`, `bass`, `mids`, `treble`, `rms`, `energy_smooth`,
-//   `vis_history`, and `vis_spectrum_history` are not auto-gain-normalized.
-//   They preserve absolute loudness in [0, 1],
-//   so quiet passages and loud tracks remain distinct.
-//   Typical musical values sit around 0.02-0.25,
-//   so shaders should apply gain or pow() shaping as needed.
-// - `vis_chroma` is peak-normalized per frame to [0, 1]
-//   and band-limited to ~100-4000 Hz.
-// - `theme_bg`, `theme_fg`, and `theme_accent` carry linear RGB values
-//   matching the active application theme (`theme_is_light != 0u` for light themes).
+// Supported `// @vis` comment directives (unknown directives are ignored):
+// - `// @vis name: <Title>`       display name in the UI (defaults to filename stem)
+// - `// @vis particles`           enable GPU compute particles (default 200000)
+// - `// @vis particles: <count>`  enable GPU compute particles with custom count (1..=500000)
+//
+// Conventions:
+// - The `vis_` and `VIS_` identifier prefixes are reserved by this header.
+// - `fs_main` output is blitted with alpha blending: return `alpha = 1.0` for opaque output
+//   (lower alpha blends over the application background).
+// - Spectral and loudness values (`bass`, `mids`, `treble`, `rms`, `energy_smooth`,
+//   `vis_audio.spectrum`, `vis_audio.history`, `vis_audio.spectrum_history`) are not
+//   auto-gain-normalized. They preserve absolute loudness in [0, 1] so quiet passages and loud
+//   tracks remain distinct; typical musical values sit around 0.02-0.25, so apply gain or
+//   `pow()` shaping as needed.
 
 const VIS_PI: f32 = 3.14159265;
 const VIS_TAU: f32 = 6.28318530;
@@ -22,73 +25,129 @@ const VIS_CHROMA_LEN: u32 = 12u;
 const VIS_HISTORY_LEN: u32 = 128u;
 const VIS_WAVE_LEN: u32 = 256u;
 const VIS_SPECTRUM_LEN: u32 = 64u;
-const VIS_SPECTRUM_HISTORY_SIZE: u32 = 8192u; // VIS_SPECTRUM_LEN * VIS_HISTORY_LEN
+// VIS_SPECTRUM_LEN * VIS_HISTORY_LEN
+const VIS_SPECTRUM_HISTORY_SIZE: u32 = 8192u;
 
 struct VisUniforms {
-    size: vec2<f32>,         // physical pixel dimensions of the widget
-    time: f32,               // elapsed wall-clock time in seconds
-    dt: f32,                 // delta time since last frame in seconds (clamped to 1/30 s)
-    bass: f32,               // average magnitude of bins 0..6, absolute [0, 1]
-    mids: f32,               // average magnitude of bins 6..32, absolute [0, 1]
-    treble: f32,             // average magnitude of bins 32..64, absolute [0, 1]
-    progress: f32,           // track playback progress [0, 1]
-    audio_time: f32,         // monotonic clock integrated by dt * (0.2 + energy * 2.5)
-    bass_time: f32,          // monotonic clock integrated by dt * (0.2 + bass * 3.5)
-    mid_time: f32,           // monotonic clock integrated by dt * (0.2 + mids * 3.0)
-    beat_pulse: f32,         // 1.0 -> 0.0 transient decay envelope on debounced kick beats
-    beat_count: f32,         // cumulative debounced beat count (min 0.25s between beats)
-    onset: f32,              // raw, undebounced per-frame kick-flux gate (0.0 or 1.0)
-    centroid: f32,           // spectral center of mass [0, 1] (low -> bright)
-    flatness: f32,           // spectral noise-vs-tone ratio [0, 1] (0 = tonal, 1 = noisy)
-    rms: f32,                // instantaneous loudness = sqrt(mean(spectrum)) [0, 1]
-    mouse_x: f32,            // normalized cursor X [0, 1], or -1.0 if outside
-    mouse_y: f32,            // normalized cursor Y [0, 1], or -1.0 if outside
-    history_frame: f32,      // monotonic row counter for history/spectrum_history (mod 2^24)
-    treble_time: f32,        // monotonic clock integrated by dt * (0.2 + treble * 3.0)
-    energy_time: f32,        // smooth tempo- and intensity-scaled clock (halts in silence)
-    energy_smooth: f32,      // EMA-smoothed loudness (~0.6s window), absolute [0, 1]
-    flux: f32,               // instantaneous positive full-spectrum flux [0, 1]
-    bpm: f32,                // windowed, octave-folded BPM estimate [60, 180) (default 120.0)
-    beat_phase: f32,         // continuous phase within current beat [0, 1)
-    dominant_pitch: f32,     // argmax of chroma in 0..11 (0 = C, ..., 11 = B; -1.0 if silent)
-    seed: f32,               // deterministic per-track seed in [0, 1)
-    theme_bg: vec4<f32>,     // linear UI background RGBA
-    theme_fg: vec4<f32>,     // linear UI foreground/text RGBA
-    theme_accent: vec4<f32>, // linear UI primary accent RGBA
-    theme_is_light: u32,     // 1u if light theme, 0u if dark theme
+    // Physical pixel dimensions of the widget.
+    size: vec2<f32>,
+    // Elapsed playback time in seconds.
+    time: f32,
+    // Delta time since last frame in seconds (clamped to 1/30 s).
+    dt: f32,
+
+    // Average magnitude of spectrum bins 0..6, absolute [0, 1].
+    bass: f32,
+    // Average magnitude of spectrum bins 6..32, absolute [0, 1].
+    mids: f32,
+    // Average magnitude of spectrum bins 32..64, absolute [0, 1].
+    treble: f32,
+
+    // Track playback progress in [0, 1].
+    progress: f32,
+
+    // Monotonic clock integrated by `dt * (0.2 + energy * 2.5)`.
+    audio_time: f32,
+    // Monotonic clock integrated by `dt * (0.2 + bass * 3.5)`.
+    bass_time: f32,
+    // Monotonic clock integrated by `dt * (0.2 + mids * 3.0)`.
+    mid_time: f32,
+
+    // Transient decay envelope (1.0 -> 0.0) on debounced kick beats.
+    beat_pulse: f32,
+    // Cumulative debounced beat count (minimum 0.25 s between beats).
+    beat_count: f32,
+    // Raw, undebounced per-frame kick-flux gate (0.0 or 1.0).
+    onset: f32,
+
+    // Spectral center of mass in [0, 1] (low -> bright).
+    centroid: f32,
+    // Spectral noise-vs-tone ratio in [0, 1] (0 = tonal, 1 = noisy).
+    flatness: f32,
+    // Instantaneous spectral loudness = `sqrt(mean(vis_audio.spectrum))` in [0, 1]
+    // (not raw PCM RMS).
+    rms: f32,
+
+    // Normalized cursor X in [0, 1] (Y-down, matching `in.uv`), or -1.0 if outside.
+    // Use `vis_has_mouse()` and `vis_mouse_iso()` for Y-up isotropic coordinates.
+    mouse_x: f32,
+    // Normalized cursor Y in [0, 1] (Y-down, matching `in.uv`), or -1.0 if outside.
+    mouse_y: f32,
+
+    // Monotonic audio-row counter for `vis_audio.history` and `vis_audio.spectrum_history`.
+    history_frame: u32,
+
+    // Monotonic clock integrated by `dt * (0.2 + treble * 3.0)`.
+    treble_time: f32,
+    // Smooth tempo- and intensity-scaled clock (halts cleanly in silence).
+    energy_time: f32,
+    // EMA-smoothed loudness (~0.6 s window), absolute [0, 1].
+    energy_smooth: f32,
+    // Instantaneous positive full-spectrum flux in [0, 1].
+    flux: f32,
+    // Windowed, octave-folded BPM estimate in [60, 180) (default 120.0).
+    bpm: f32,
+    // Continuous phase within the current beat in [0, 1).
+    beat_phase: f32,
+    // Argmax of `vis_audio.chroma` in 0..11 (0 = C, ..., 11 = B; -1 if silent).
+    dominant_pitch: i32,
+    // Deterministic per-track seed in [0, 1).
+    seed: f32,
+
+    // Active UI theme background color (linear RGBA).
+    theme_bg: vec4<f32>,
+    // Active UI theme foreground/text color (linear RGBA).
+    theme_fg: vec4<f32>,
+    // Active UI theme primary accent color (linear RGBA).
+    theme_accent: vec4<f32>,
+    // 1u for light themes, 0u for dark themes (see `vis_is_light()`).
+    theme_is_light: u32,
+
+    // Render frame counter (starts at 0u on shader init or reload).
+    frame: u32,
+    // Active audio track sample rate in Hz (e.g. 44100.0, 48000.0).
+    sample_rate: f32,
+    // Display DPI scale factor (physical / logical pixels).
+    scale_factor: f32,
+    // Total track duration in seconds (0.0 if unknown).
+    duration: f32,
+    // Current playback position in seconds (seek-accurate).
+    position: f32,
+    // Instantaneous stereo L/R balance in [-1, 1] (-1 = left, 0 = center, +1 = right).
+    stereo_balance: f32,
+    // Instantaneous stereo side-to-total ratio in [0, 1] (0 = mono, 1 = wide).
+    stereo_width: f32,
+}
+
+struct VisAudio {
+    // 128 frames of `vec4(bass, mids, treble, energy)`, newest first (index 0).
+    history: array<vec4<f32>, 128>,
+    // 256 stereo PCM samples in [-1, 1] (`x` = left, `y` = right), zero-crossing aligned.
+    waveform: array<vec2<f32>, 256>,
+    // 64 quadratically spaced RMS FFT magnitude bins in [0, 1] (skipping DC).
+    spectrum: array<f32, 64>,
+    // 12 pitch classes (C, C#, D, ..., B),
+    // band-limited to ~100-4000 Hz and peak-normalized per frame to [0, 1].
+    chroma: array<f32, 12>,
+    // Row-major 2D spectrum history: `index = frame * 64 + bin`
+    // (frame 0 = newest, lockstep with `vis_audio.history[0]`).
+    spectrum_history: array<f32, 8192>,
 }
 
 @group(0) @binding(0)
 var<uniform> vis_uniforms: VisUniforms;
 
-// 64 quadratically spaced RMS FFT magnitude bins in [0, 1] (skipping DC).
 @group(0) @binding(1)
-var<storage, read> vis_spectrum: array<f32, 64>;
-
-// 128 frames of vec4(bass, mids, treble, energy), newest first (index 0).
-@group(0) @binding(2)
-var<storage, read> vis_history: array<vec4<f32>, 128>;
+var<storage, read> vis_audio: VisAudio;
 
 // Previous frame's rendered output (Rgba16Float ping-pong feedback texture).
-@group(0) @binding(3)
+// Cleared to `vec4(0.0)` on frame 0 and after resizes;
+// use `vis_sample_prev(uv, fallback)` to avoid a dark flash on uninitialized frames.
+@group(0) @binding(2)
 var vis_prev_frame: texture_2d<f32>;
 
-@group(0) @binding(4)
+@group(0) @binding(3)
 var vis_prev_sampler: sampler;
-
-// 256 stereo PCM samples in [-1, 1] (x = left, y = right), zero-crossing aligned.
-@group(0) @binding(5)
-var<storage, read> vis_waveform: array<vec2<f32>, 256>;
-
-// 12 pitch classes (C, C#, D, ..., B),
-// band-limited to 100-4000 Hz and peak-normalized per frame to [0, 1].
-@group(0) @binding(6)
-var<storage, read> vis_chroma: array<f32, 12>;
-
-// Row-major 2D spectrum history: index = frame * 64 + bin
-// (frame 0 = newest, lockstep with `vis_history[0]`).
-@group(0) @binding(7)
-var<storage, read> vis_spectrum_history: array<f32, 8192>;
 
 struct VisVertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -182,29 +241,107 @@ fn vis_iso_pos(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>((uv.x - 0.5) * 2.0 * b.x, (0.5 - uv.y) * 2.0 * b.y);
 }
 
+// Whether the mouse cursor is currently inside the visualizer bounds.
+fn vis_has_mouse() -> bool {
+    return vis_uniforms.mouse_x >= 0.0 && vis_uniforms.mouse_y >= 0.0;
+}
+
+// Cursor position in centered, Y-up isotropic coordinates (matching `vis_iso_pos`).
+// Check `vis_has_mouse()` first; returns `vec2(0.0)` when the cursor is outside.
+fn vis_mouse_iso() -> vec2<f32> {
+    if (!vis_has_mouse()) {
+        return vec2<f32>(0.0);
+    }
+    return vis_iso_pos(vec2<f32>(vis_uniforms.mouse_x, vis_uniforms.mouse_y));
+}
+
+// Sample the previous frame feedback texture, returning `fallback` when uninitialized.
+fn vis_sample_prev(uv: vec2<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let raw = textureSample(vis_prev_frame, vis_prev_sampler, uv);
+    return select(fallback, raw.rgb, raw.a > 0.5);
+}
+
 // # Audio sampling helpers.
 
-// Fast 2-frame RMS (~33ms) from `vis_history[0..1]`;
+// Smooth [0, 1] activity gate that settles cleanly to 0 during silence.
+fn vis_activity() -> f32 {
+    return smoothstep(0.002, 0.028, vis_uniforms.rms);
+}
+
+// Fast 2-frame RMS (~33ms) from `vis_audio.history[0..1]`;
 // drops promptly on brief breaks.
 fn vis_fast_rms() -> f32 {
-    let e = max(vis_history[0].w, 0.0) * 0.65 + max(vis_history[1].w, 0.0) * 0.35;
+    let e = max(vis_audio.history[0].w, 0.0) * 0.65 + max(vis_audio.history[1].w, 0.0) * 0.35;
     return sqrt(e);
 }
 
 // 4-frame averaged vec4(bass, mids, treble, energy) for jitter-free band drive.
 fn vis_smooth_bands() -> vec4<f32> {
-    return (vis_history[0] + vis_history[1] + vis_history[2] + vis_history[3]) * 0.25;
+    return (vis_audio.history[0] + vis_audio.history[1] + vis_audio.history[2] + vis_audio.history[3]) * 0.25;
 }
 
-// Linearly interpolated lookup into `vis_history[128]` at normalized age `t` in [0, 1].
+// Raw linearly interpolated lookup into `vis_audio.spectrum[64]` at normalized `bin_t` in [0, 1].
+fn vis_sample_spectrum(bin_t: f32) -> f32 {
+    let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
+    let b0 = u32(floor(bf));
+    let b1 = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
+    return mix(vis_audio.spectrum[b0], vis_audio.spectrum[b1], fract(bf));
+}
+
+// 4-frame averaged, linearly interpolated spectrum lookup at normalized `bin_t` in [0, 1].
+fn vis_sample_spectrum_smooth(bin_t: f32) -> f32 {
+    let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
+    let b0 = u32(floor(bf));
+    let b1 = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
+    let f  = fract(bf);
+
+    var acc = 0.0;
+    for (var frame: u32 = 0u; frame < 4u; frame = frame + 1u) {
+        let base = frame * VIS_SPECTRUM_LEN;
+        acc += mix(vis_audio.spectrum_history[base + b0], vis_audio.spectrum_history[base + b1], f);
+    }
+    return acc * 0.25;
+}
+
+// Circularly wrapping, linearly interpolated lookup into `vis_audio.chroma[12]`.
+fn vis_sample_chroma(t: f32) -> f32 {
+    let cf = fract(t) * f32(VIS_CHROMA_LEN);
+    let i0 = u32(floor(cf)) % VIS_CHROMA_LEN;
+    let i1 = (i0 + 1u) % VIS_CHROMA_LEN;
+    return mix(vis_audio.chroma[i0], vis_audio.chroma[i1], fract(cf));
+}
+
+// Linearly interpolated stereo PCM lookup into `vis_audio.waveform[256]` at normalized `t` in [0, 1].
+fn vis_sample_waveform(t: f32) -> vec2<f32> {
+    let wf = clamp(t, 0.0, 1.0) * f32(VIS_WAVE_LEN - 1u);
+    let i0 = u32(floor(wf));
+    let i1 = min(i0 + 1u, VIS_WAVE_LEN - 1u);
+    return mix(vis_audio.waveform[i0], vis_audio.waveform[i1], fract(wf));
+}
+
+// Approximate center frequency in Hz for normalized spectrum coordinate `bin_t` in [0, 1],
+// matching the audio engine's quadratic FFT bin mapping and active track sample rate.
+fn vis_bin_freq(bin_t: f32) -> f32 {
+    let sr      = max(vis_uniforms.sample_rate, 1.0);
+    let max_bin = clamp(round((22000.0 / sr) * 1024.0), f32(VIS_SPECTRUM_LEN + 1u), 512.0);
+    let extra   = max(max_bin - f32(VIS_SPECTRUM_LEN + 1u), 0.0);
+    let k       = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
+    let t0      = k / f32(VIS_SPECTRUM_LEN);
+    let t1      = (k + 1.0) / f32(VIS_SPECTRUM_LEN);
+    let e0      = min(1.0 + k + t0 * t0 * extra, max_bin - 1.0);
+    let e1      = min(max(1.0 + (k + 1.0) + t1 * t1 * extra, e0 + 1.0), max_bin);
+    return 0.5 * (e0 + e1 - 1.0) * (sr / 1024.0);
+}
+
+// Linearly interpolated lookup into `vis_audio.history[128]` at normalized age `t` in [0, 1].
 fn vis_sample_history(t: f32) -> vec4<f32> {
     let idx_f = clamp(t, 0.0, 1.0) * f32(VIS_HISTORY_LEN - 1u);
     let i0    = u32(floor(idx_f));
     let i1    = min(i0 + 1u, VIS_HISTORY_LEN - 1u);
-    return mix(vis_history[i0], vis_history[i1], fract(idx_f));
+    return mix(vis_audio.history[i0], vis_audio.history[i1], fract(idx_f));
 }
 
-// Bilinear lookup into `vis_spectrum_history[8192]` at normalized `(bin_t, frame_t)`.
+// Bilinear lookup into `vis_audio.spectrum_history[8192]` at normalized `(bin_t, frame_t)`.
 fn vis_sample_spectrum_history(bin_t: f32, frame_t: f32) -> f32 {
     let bf    = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
     let b0    = u32(floor(bf));
@@ -218,8 +355,8 @@ fn vis_sample_spectrum_history(bin_t: f32, frame_t: f32) -> f32 {
 
     let base0 = r0 * VIS_SPECTRUM_LEN;
     let base1 = r1 * VIS_SPECTRUM_LEN;
-    let v0    = mix(vis_spectrum_history[base0 + b0], vis_spectrum_history[base0 + b1], fb);
-    let v1    = mix(vis_spectrum_history[base1 + b0], vis_spectrum_history[base1 + b1], fb);
+    let v0    = mix(vis_audio.spectrum_history[base0 + b0], vis_audio.spectrum_history[base0 + b1], fb);
+    let v1    = mix(vis_audio.spectrum_history[base1 + b0], vis_audio.spectrum_history[base1 + b1], fb);
     return mix(v0, v1, fr);
 }
 
@@ -271,10 +408,7 @@ fn vis_tonemap(col: vec3<f32>, shoulder: f32) -> vec3<f32> {
 
 // Perceptually tilted, sqrt-compressed spectrum lookup at normalized `bin_t` in [0, 1].
 fn vis_band_level(bin_t: f32) -> f32 {
-    let idx  = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
-    let i0   = u32(floor(idx));
-    let i1   = min(i0 + 1u, VIS_SPECTRUM_LEN - 1u);
-    let raw  = mix(vis_spectrum[i0], vis_spectrum[i1], fract(idx));
+    let raw  = vis_sample_spectrum(bin_t);
     let tilt = mix(1.0, 3.2, clamp(bin_t, 0.0, 1.0));
     return sqrt(clamp(raw * tilt * 2.5, 0.0, 1.0));
 }

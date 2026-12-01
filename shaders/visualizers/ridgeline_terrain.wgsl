@@ -12,14 +12,7 @@ fn sample_row(bin_t: f32, row: u32) -> f32 {
     let b0   = u32(floor(bf));
     let b1   = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
     let base = min(row, VIS_HISTORY_LEN - 1u) * VIS_SPECTRUM_LEN;
-    return mix(vis_spectrum_history[base + b0], vis_spectrum_history[base + b1], fract(bf));
-}
-
-fn sample_chroma(t: f32) -> f32 {
-    let cf = fract(t) * 12.0;
-    let i0 = u32(floor(cf)) % 12u;
-    let i1 = (i0 + 1u) % 12u;
-    return mix(vis_chroma[i0], vis_chroma[i1], fract(cf));
+    return mix(vis_audio.spectrum_history[base + b0], vis_audio.spectrum_history[base + b1], fract(bf));
 }
 
 fn elevation_color(elev: f32, centroid: f32, depth: f32) -> vec3<f32> {
@@ -68,14 +61,14 @@ fn aurora_sky(uv: vec2<f32>, bg: vec3<f32>, centroid: f32, treble: f32, activity
     let drift      = vis_uniforms.progress * 0.85 + vis_uniforms.energy_time * 0.06 + seed_phase;
 
     let wave1    = sin(x * 7.5 + drift * 2.2) * 0.035 + cos(x * 13.0 - drift * 1.4) * 0.018;
-    let c1       = clamp(sample_chroma(x + drift * 0.25), 0.0, 1.5);
+    let c1       = clamp(vis_sample_chroma(x + drift * 0.25), 0.0, 1.5);
     let dist1    = y - (0.76 + wave1);
     let curtain1 = smoothstep(-0.025, 0.015, dist1) * exp(-max(dist1, 0.0) * (10.5 - c1 * 4.5));
     let rays1    = 0.65 + 0.35 * sin(x * 68.0 + drift * 4.0 + wave1 * 18.0);
     let tint1    = clamp(vis_hue_shift(accent, -0.55 + centroid * 0.45), vec3<f32>(0.08), vec3<f32>(1.0));
 
     let wave2    = cos(x * 6.0 - drift * 1.8) * 0.040 + sin(x * 16.0 + drift * 2.5) * 0.015;
-    let c2       = clamp(sample_chroma(x * 1.5 - drift * 0.18 + 0.35), 0.0, 1.5);
+    let c2       = clamp(vis_sample_chroma(x * 1.5 - drift * 0.18 + 0.35), 0.0, 1.5);
     let dist2    = y - (0.81 + wave2);
     let curtain2 = smoothstep(-0.025, 0.015, dist2) * exp(-max(dist2, 0.0) * (12.0 - c2 * 4.5));
     let rays2    = 0.65 + 0.35 * cos(x * 84.0 - drift * 3.2);
@@ -114,7 +107,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     // # Chroma-Driven Sky
     var col = aurora_sky(vec2<f32>(in.uv.x, y_up), bg, centroid, treble, activity, is_light);
 
-    let phase    = u32(vis_uniforms.history_frame) % STRIDE;
+    let phase    = vis_uniforms.history_frame % STRIDE;
     let max_span = f32(NUM_RIDGES * STRIDE - 1u);
 
     // # Back-to-Front Occluded Traveling Ridges

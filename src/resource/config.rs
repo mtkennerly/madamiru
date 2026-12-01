@@ -306,6 +306,7 @@ pub enum Shader {
     ShimmerLattice,
     TectonicMosaic,
     WavePool,
+    /// User-supplied shader identified by its filename including extension (e.g. `my_shader.wgsl`).
     Custom(String),
 }
 
@@ -431,7 +432,7 @@ mod tests {
                       fixed: pillar_spectrum
                     disabled_shaders:
                       - liquid_marbling
-                      - custom: my_shader
+                      - custom: my_shader.wgsl
                     theme: dark
             "#,
         )
@@ -462,7 +463,7 @@ mod tests {
                         mode: VisualizerMode::Fixed(Shader::PillarSpectrum),
                         disabled_shaders: BTreeSet::from([
                             Shader::LiquidMarbling,
-                            Shader::Custom("my_shader".to_string()),
+                            Shader::Custom("my_shader.wgsl".to_string()),
                         ]),
                         theme: Some(Theme::Dark),
                     },

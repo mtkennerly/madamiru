@@ -2461,10 +2461,18 @@ impl Player {
                     .center_x(Length::Fill),
                 );
 
+                let duration_secs = duration.as_secs_f64();
+                let position_secs = sink.get_pos().as_secs_f64();
                 let progress = if duration.is_zero() {
                     0.0
                 } else {
-                    (sink.get_pos().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
+                    (position_secs / duration_secs).clamp(0.0, 1.0)
+                };
+                let duration_f32 = duration_secs as f32;
+                let position_f32 = if duration.is_zero() {
+                    position_secs.max(0.0) as f32
+                } else {
+                    position_secs.clamp(0.0, duration_secs) as f32
                 };
 
                 let body: Option<Container> = match active_shaders.as_slice() {
@@ -2483,6 +2491,8 @@ impl Player {
                             *visualizer_time,
                             *visualizer_dt,
                             progress as f32,
+                            duration_f32,
+                            position_f32,
                             *paused,
                             theme,
                             vis_theme,
@@ -2501,6 +2511,8 @@ impl Player {
                                     *visualizer_time,
                                     *visualizer_dt,
                                     progress as f32,
+                                    duration_f32,
+                                    position_f32,
                                     *paused,
                                     theme,
                                     vis_theme,

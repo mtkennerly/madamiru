@@ -11,7 +11,7 @@ fn pitch_color(pc_norm: f32, centroid: f32) -> vec3<f32> {
     return clamp(vis_hue_shift(accent, angle), vec3<f32>(0.08), vec3<f32>(1.0));
 }
 
-// Continuous 360-degree circular Gaussian (von Mises) projection of vis_chroma[12],
+// Continuous 360-degree circular Gaussian (von Mises) projection of vis_audio.chroma[12],
 // returning vec2(radius, dr_dangle) for analytic slope-corrected anti-aliasing.
 fn lens_chroma_r(ang: f32, base_r: f32, max_dev: f32, energy_scale: f32) -> vec2<f32> {
     let kappa = 7.0;
@@ -25,7 +25,7 @@ fn lens_chroma_r(ang: f32, base_r: f32, max_dev: f32, energy_scale: f32) -> vec2
         let d   = ang - a_i;
         let w   = exp(kappa * (cos(d) - 1.0));
         let dw  = -kappa * sin(d) * w;
-        let c_i = pow(clamp(vis_chroma[i], 0.0, 1.0), 1.35);
+        let c_i = pow(clamp(vis_audio.chroma[i], 0.0, 1.0), 1.35);
 
         num  += c_i * w;
         dnum += c_i * dw;
@@ -72,8 +72,8 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let inner_r     = dial_r * (0.43 + bass * 0.08 + kick * 0.03 + energy_smooth * 0.10);
     let max_petal_r = dial_r + 0.27;
 
-    let has_dom   = vis_uniforms.dominant_pitch >= 0.0 && activity > 0.05;
-    let dom_idx   = u32(clamp(vis_uniforms.dominant_pitch + 0.5, 0.0, 11.0));
+    let has_dom   = vis_uniforms.dominant_pitch >= 0 && activity > 0.05;
+    let dom_idx   = u32(clamp(vis_uniforms.dominant_pitch, 0, 11));
     let dom_col   = pitch_color(f32(dom_idx) / 12.0, centroid);
     let ring_tint = mix(vec3<f32>(0.24, 0.34, 0.52), vis_theme_accent(), 0.28);
 
@@ -86,7 +86,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     let sector_loc = fract(sector_f) - 0.5;
     let edge_dist  = (0.5 - abs(sector_loc)) * (VIS_TAU / 12.0) * r;
 
-    let c_val  = clamp(vis_chroma[sector_idx], 0.0, 1.0) * activity;
+    let c_val  = clamp(vis_audio.chroma[sector_idx], 0.0, 1.0) * activity;
     let is_dom = select(0.0, 1.0, has_dom && dom_idx == sector_idx);
     let pc_col = pitch_color(f32(sector_idx) / 12.0, centroid);
 
@@ -111,7 +111,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
 
     // # Dividing Spokes & Rings
     let adj_idx   = select((sector_idx + 11u) % 12u, (sector_idx + 1u) % 12u, sector_loc >= 0.0);
-    let adj_val   = clamp(vis_chroma[adj_idx], 0.0, 1.0) * activity;
+    let adj_val   = clamp(vis_audio.chroma[adj_idx], 0.0, 1.0) * activity;
     let adj_dom   = select(0.0, 1.0, has_dom && dom_idx == adj_idx);
     let spoke_e   = max(c_val, adj_val);
     let spoke_dom = max(is_dom, adj_dom);
@@ -173,7 +173,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
     var node_e:   array<f32, 12>;
 
     for (var i: u32 = 0u; i < 12u; i = i + 1u) {
-        let e   = clamp(vis_chroma[i], 0.0, 1.0) * activity;
+        let e   = clamp(vis_audio.chroma[i], 0.0, 1.0) * activity;
         let a   = (f32(i) + 0.5) / 12.0 * VIS_TAU;
         let pos = vec2<f32>(cos(a), sin(a)) * dial_r;
         let nc  = pitch_color(f32(i) / 12.0, centroid);

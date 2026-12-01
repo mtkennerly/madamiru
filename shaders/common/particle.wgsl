@@ -1,30 +1,33 @@
-// Particle system (opt-in via `// @vis particles` on its own line).
+// Particle system (opt-in via `// @vis particles` or `// @vis particles: <count>`).
 // Unlocks:
-// - `vis_particle_frame_counter`: per-frame counter uniform (independent of `history_frame`).
-// - `vis_particles`: persistent read-write buffer (xy = Y-down clip pos in [-1, 1]^2, zw = state).
+// - `vis_particles`: persistent read-write storage buffer of `VisParticle` elements.
+// - `vis_particle_count()`: returns the active particle count for this shader.
 // - A compute pass entry point `sim` with `@workgroup_size(64)` that runs before the render pass,
 //   which must be defined in the consuming shader.
 // - A particle render pipeline with additive blending (dark mode) or alpha blending (light mode).
-//
-// `VIS_PARTICLE_COUNT` is fixed at 200000.
-// Each particle is a vec4<f32>:
-// - x, y: position in [-1, 1]^2 (Y-down, stretched by aspect ratio; see `vis_iso_to_particle`)
-// - z: brightness / opacity in [0, 1]
-// - w: user-defined state (e.g., seed, velocity, packed state)
 
-const VIS_PARTICLE_COUNT: u32 = 200000u;
+struct VisParticle {
+    // Position in [-1, 1]^2 (Y-down, stretched by aspect ratio; see `vis_iso_to_particle`).
+    pos: vec2<f32>,
+    // Velocity (or arbitrary 2D simulation state).
+    vel: vec2<f32>,
+    // Linear RGBA (`a <= 0.0` hides/culls the particle; see `vis_particle_default_color`).
+    color: vec4<f32>,
+    // Arbitrary user-defined simulation state.
+    state: vec4<f32>,
+}
 
-// Particle resources live in bind group 1,
-// so `sim` can read group 0 alongside them.
+// Particle buffer lives in bind group 1,
+// so `sim` can read group 0 alongside it.
 @group(1) @binding(0)
-var<storage, read_write> vis_particles: array<vec4<f32>, VIS_PARTICLE_COUNT>;
+var<storage, read_write> vis_particles: array<VisParticle>;
 
-// Per-frame counter for RNG seeding (independent of `history_frame`).
-// Rust increments this each frame before submitting the compute pass.
-@group(1) @binding(1)
-var<uniform> vis_particle_frame_counter: u32;
+// Active number of particles allocated for this shader.
+fn vis_particle_count() -> u32 {
+    return arrayLength(&vis_particles);
+}
 
-// # Particle entry points.
+// # Particle helpers and entry points.
 
 // Convert centered, Y-up isotropic coordinates (matching `vis_iso_pos`)
 // to particle buffer coordinates ([-1, 1]^2, Y-down).
@@ -40,24 +43,34 @@ fn vis_particle_to_iso(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(p.x * b.x, -p.y * b.y);
 }
 
+// Theme-aware default particle RGB (white on dark themes, theme foreground on light themes).
+fn vis_particle_default_color() -> vec3<f32> {
+    return select(vec3<f32>(1.0), max(vis_uniforms.theme_fg.rgb, vec3<f32>(0.0)), vis_is_light());
+}
+
 struct VisParticleVertexOutput {
     @builtin(position) position: vec4<f32>,
-    @location(0) pstate: vec4<f32>,
+    @location(0) color: vec4<f32>,
 }
 
 @vertex
-fn vis_particle_vs_main(@location(0) p: vec4<f32>) -> VisParticleVertexOutput {
+fn vis_particle_vs_main(
+    @location(0) pos: vec2<f32>,
+    @location(1) color: vec4<f32>,
+) -> VisParticleVertexOutput {
     var out: VisParticleVertexOutput;
-    out.position = vec4<f32>(p.x, -p.y, 0.0, 1.0);
-    out.pstate = p;
+    if (color.a <= 0.0) {
+        // Cull invisible particles outside clip space.
+        out.position = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    } else {
+        out.position = vec4<f32>(pos.x, -pos.y, 0.0, 1.0);
+    }
+    out.color = color;
     return out;
 }
 
 @fragment
 fn vis_particle_fs_main(in: VisParticleVertexOutput) -> @location(0) vec4<f32> {
-    let lum = clamp(in.pstate.z, 0.0, 1.0);
-    if (vis_is_light()) {
-        return vec4<f32>(vis_uniforms.theme_fg.rgb, min(lum * 0.80, 1.0));
-    }
-    return vec4<f32>(vec3<f32>(1.0), lum);
+    let a = clamp(in.color.a, 0.0, 1.0);
+    return vec4<f32>(max(in.color.rgb, vec3<f32>(0.0)), a);
 }

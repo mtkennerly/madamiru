@@ -58,6 +58,7 @@ pub const SPECTRUM_HISTORY_SIZE: usize = SPECTRUM_LEN * HISTORY_LEN;
 /// Snapshot of audio analysis state passed from the audio thread to the GUI.
 #[derive(Clone, Debug)]
 pub struct SpectrumSnapshot {
+    pub sample_rate: u32,
     pub bins: Vec<f32>,
     pub waveform: Vec<[f32; 2]>,
     pub history: Vec<[f32; 4]>,
@@ -79,8 +80,10 @@ pub struct SpectrumSnapshot {
     pub flux: f32,
     pub bpm: f32,
     pub beat_phase: f32,
-    pub dominant_pitch: f32,
+    pub dominant_pitch: i32,
     pub seed: f32,
+    pub stereo_balance: f32,
+    pub stereo_width: f32,
 }
 
 /// Shared spectrum data that the audio thread writes and the GUI reads.
@@ -121,11 +124,13 @@ struct SpectrumInner {
     flux_smooth: f32,
     bpm: f32,
     beat_phase: f32,
-    dominant_pitch: f32,
+    dominant_pitch: i32,
     prev_kick: f32,
     time_since_onset: f32,
     onset_intervals: VecDeque<f32>,
     seed: f32,
+    stereo_balance: f32,
+    stereo_width: f32,
 }
 
 impl Spectrum {
@@ -157,11 +162,13 @@ impl Spectrum {
                 flux_smooth: 0.0,
                 bpm: 120.0,
                 beat_phase: 0.0,
-                dominant_pitch: -1.0,
+                dominant_pitch: -1,
                 prev_kick: 0.0,
                 time_since_onset: 0.0,
                 onset_intervals: VecDeque::with_capacity(IOI_WINDOW),
                 seed,
+                stereo_balance: 0.0,
+                stereo_width: 0.0,
             })),
         }
     }
@@ -217,6 +224,45 @@ impl Spectrum {
             }
         }
 
+        // Compute instantaneous stereo balance [-1, 1] and mid/side width [0, 1]
+        // from the freshest stereo PCM window.
+        if avail > 0 {
+            let n_stereo = avail.min(WAVEFORM_LEN);
+            let tail_start = avail - n_stereo;
+            let mut sum_l2 = 0.0f32;
+            let mut sum_r2 = 0.0f32;
+            let mut sum_m2 = 0.0f32;
+            let mut sum_s2 = 0.0f32;
+            for i in tail_start..avail {
+                let l = left_samples[i];
+                let r = right_samples[i];
+                let m = 0.5 * (l + r);
+                let s = 0.5 * (l - r);
+                sum_l2 += l * l;
+                sum_r2 += r * r;
+                sum_m2 += m * m;
+                sum_s2 += s * s;
+            }
+            let inv_n = 1.0 / n_stereo as f32;
+            let l_rms = (sum_l2 * inv_n).sqrt();
+            let r_rms = (sum_r2 * inv_n).sqrt();
+            let lr_sum = l_rms + r_rms;
+            guard.stereo_balance = if lr_sum > 1e-5 {
+                ((r_rms - l_rms) / lr_sum).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            let ms_sum = sum_m2 + sum_s2;
+            guard.stereo_width = if ms_sum > 1e-8 {
+                (sum_s2 / ms_sum).sqrt().clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        } else {
+            guard.stereo_balance = 0.0;
+            guard.stereo_width = 0.0;
+        }
+
         // Fold the spectrum into a 12-value chroma (C, C#, D, ..., B),
         // band-limited to 100–4000 Hz (assuming 48 kHz SR) so sub-bass rumble
         // doesn't dominate pitch.
@@ -250,9 +296,9 @@ impl Spectrum {
             for c in chroma.iter_mut() {
                 *c = (*c / peak).min(1.0);
             }
-            guard.dominant_pitch = best_pc as f32;
+            guard.dominant_pitch = best_pc as i32;
         } else {
-            guard.dominant_pitch = -1.0;
+            guard.dominant_pitch = -1;
         }
         guard.chroma = chroma;
 
@@ -413,6 +459,7 @@ impl Spectrum {
     pub fn snapshot(&self) -> SpectrumSnapshot {
         let guard = self.inner.lock().unwrap();
         SpectrumSnapshot {
+            sample_rate: guard.sample_rate,
             bins: guard.bins.clone(),
             waveform: guard.waveform.as_chunks::<2>().0.iter().map(|c| [c[0], c[1]]).collect(),
             history: guard.history.iter().copied().collect(),
@@ -436,6 +483,8 @@ impl Spectrum {
             beat_phase: guard.beat_phase,
             dominant_pitch: guard.dominant_pitch,
             seed: guard.seed,
+            stereo_balance: guard.stereo_balance,
+            stereo_width: guard.stereo_width,
         }
     }
 }

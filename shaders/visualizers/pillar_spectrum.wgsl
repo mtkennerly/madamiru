@@ -6,21 +6,6 @@
 
 const NUM_BARS: f32 = 28.0;
 
-// 4-frame smoothed spectrum lookup.
-fn sample_spec_smooth(bin_t: f32) -> f32 {
-    let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
-    let b0 = u32(floor(bf));
-    let b1 = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
-    let f  = fract(bf);
-
-    var acc = 0.0;
-    for (var frame: u32 = 0u; frame < 4u; frame = frame + 1u) {
-        let base = frame * VIS_SPECTRUM_LEN;
-        acc += mix(vis_spectrum_history[base + b0], vis_spectrum_history[base + b1], f);
-    }
-    return acc * 0.25;
-}
-
 // 24-frame decaying peak-hold lookup.
 fn sample_spec_peak(bin_t: f32) -> f32 {
     let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
@@ -31,7 +16,7 @@ fn sample_spec_peak(bin_t: f32) -> f32 {
     var best = 0.0;
     for (var frame: u32 = 0u; frame < 24u; frame = frame + 1u) {
         let base  = frame * VIS_SPECTRUM_LEN;
-        let val   = mix(vis_spectrum_history[base + b0], vis_spectrum_history[base + b1], f);
+        let val   = mix(vis_audio.spectrum_history[base + b0], vis_audio.spectrum_history[base + b1], f);
         let decay = 1.0 - f32(frame) * 0.028;
         best = max(best, val * decay);
     }
@@ -127,7 +112,7 @@ fn fs_main(in: VisVertexOutput) -> @location(0) vec4<f32> {
         let bin_t   = pow(norm_i, 1.45) * 0.80;
         let eq_gain = mix(1.15, 3.55, norm_i);
 
-        let val_e  = clamp(pow(sample_spec_smooth(bin_t) * eq_gain, 0.70), 0.0, 1.25) * activity;
+        let val_e  = clamp(pow(vis_sample_spectrum_smooth(bin_t) * eq_gain, 0.70), 0.0, 1.25) * activity;
         let peak_e = clamp(pow(sample_spec_peak(bin_t)   * eq_gain, 0.70), 0.0, 1.28) * activity;
 
         let bar_h  = 0.018 + clamp(val_e, 0.0, 1.08) * span_y * 0.90;
