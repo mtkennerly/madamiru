@@ -59,7 +59,7 @@ fn vis_particle_vs_main(
     @location(1) color: vec4<f32>,
 ) -> VisParticleVertexOutput {
     var out: VisParticleVertexOutput;
-    if (color.a <= 0.0) {
+    if color.a <= 0.0 {
         // Cull invisible particles outside clip space.
         out.position = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     } else {

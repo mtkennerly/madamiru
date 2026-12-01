@@ -20,6 +20,11 @@ https://github.com/sdroege/gstreamer-rs#installation
   pre-commit install
   ```
 
+  If you edit `.wgsl` shaders, also install `wgslfmt`:
+  ```
+  cargo install --git https://github.com/wgsl-analyzer/wgsl-analyzer wgslfmt --locked
+  ```
+
 ### Environment variables
 These are optional:
 

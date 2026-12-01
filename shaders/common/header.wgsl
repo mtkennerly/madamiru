@@ -157,13 +157,13 @@ struct VisVertexOutput {
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VisVertexOutput {
     var pos: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>( 1.0,  1.0),
-        vec2<f32>(-1.0,  1.0),
-    );
+            vec2<f32>(-1.0, -1.0),
+            vec2<f32>(1.0, -1.0),
+            vec2<f32>(-1.0, 1.0),
+            vec2<f32>(1.0, -1.0),
+            vec2<f32>(1.0, 1.0),
+            vec2<f32>(-1.0, 1.0),
+        );
 
     var out: VisVertexOutput;
     out.position = vec4<f32>(pos[vertex_index], 0.0, 1.0);
@@ -182,8 +182,8 @@ fn vis_hash11(p: f32) -> f32 {
 
 fn vis_hash22(p: vec2<f32>) -> vec2<f32> {
     let p3 = fract(vec3<f32>(p.x, p.y, p.x) * vec3<f32>(0.1031, 0.1030, 0.0973));
-    let d  = dot(p3, p3.yzx + vec3<f32>(33.33));
-    let q  = p3 + vec3<f32>(d);
+    let d = dot(p3, p3.yzx + vec3<f32>(33.33));
+    let q = p3 + vec3<f32>(d);
     return fract((q.xx + q.yz) * q.zy);
 }
 
@@ -206,7 +206,10 @@ fn vis_rand3(id: u32, salt: u32) -> vec3<f32> {
 fn vis_rot2(angle: f32) -> mat2x2<f32> {
     let c = cos(angle);
     let s = sin(angle);
-    return mat2x2<f32>(c, -s, s, c);
+    return mat2x2<f32>(
+            c, -s,
+            s, c,
+        );
 }
 
 fn vis_smin(a: f32, b: f32, k: f32) -> f32 {
@@ -216,11 +219,11 @@ fn vis_smin(a: f32, b: f32, k: f32) -> f32 {
 
 // Squared Euclidean distance from point `p` to line segment `a`..`b`.
 fn vis_seg_dist_sq(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
-    let pa    = p - a;
-    let ba    = b - a;
+    let pa = p - a;
+    let ba = b - a;
     let denom = dot(ba, ba);
-    let h     = select(clamp(dot(pa, ba) / denom, 0.0, 1.0), 0.0, denom < 1e-8);
-    let d     = pa - ba * h;
+    let h = select(clamp(dot(pa, ba) / denom, 0.0, 1.0), 0.0, denom < 1e-8);
+    let d = pa - ba * h;
     return dot(d, d);
 }
 
@@ -249,7 +252,7 @@ fn vis_has_mouse() -> bool {
 // Cursor position in centered, Y-up isotropic coordinates (matching `vis_iso_pos`).
 // Check `vis_has_mouse()` first; returns `vec2(0.0)` when the cursor is outside.
 fn vis_mouse_iso() -> vec2<f32> {
-    if (!vis_has_mouse()) {
+    if !vis_has_mouse() {
         return vec2<f32>(0.0);
     }
     return vis_iso_pos(vec2<f32>(vis_uniforms.mouse_x, vis_uniforms.mouse_y));
@@ -277,7 +280,8 @@ fn vis_fast_rms() -> f32 {
 
 // 4-frame averaged vec4(bass, mids, treble, energy) for jitter-free band drive.
 fn vis_smooth_bands() -> vec4<f32> {
-    return (vis_audio.history[0] + vis_audio.history[1] + vis_audio.history[2] + vis_audio.history[3]) * 0.25;
+    return (vis_audio.history[0] + vis_audio.history[1] + vis_audio.history[2]
+            + vis_audio.history[3]) * 0.25;
 }
 
 // Raw linearly interpolated lookup into `vis_audio.spectrum[64]` at normalized `bin_t` in [0, 1].
@@ -293,10 +297,10 @@ fn vis_sample_spectrum_smooth(bin_t: f32) -> f32 {
     let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
     let b0 = u32(floor(bf));
     let b1 = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
-    let f  = fract(bf);
+    let f = fract(bf);
 
     var acc = 0.0;
-    for (var frame: u32 = 0u; frame < 4u; frame = frame + 1u) {
+    for(var frame: u32 = 0u; frame < 4u; frame = frame + 1u) {
         let base = frame * VIS_SPECTRUM_LEN;
         acc += mix(vis_audio.spectrum_history[base + b0], vis_audio.spectrum_history[base + b1], f);
     }
@@ -322,41 +326,49 @@ fn vis_sample_waveform(t: f32) -> vec2<f32> {
 // Approximate center frequency in Hz for normalized spectrum coordinate `bin_t` in [0, 1],
 // matching the audio engine's quadratic FFT bin mapping and active track sample rate.
 fn vis_bin_freq(bin_t: f32) -> f32 {
-    let sr      = max(vis_uniforms.sample_rate, 1.0);
+    let sr = max(vis_uniforms.sample_rate, 1.0);
     let max_bin = clamp(round((22000.0 / sr) * 1024.0), f32(VIS_SPECTRUM_LEN + 1u), 512.0);
-    let extra   = max(max_bin - f32(VIS_SPECTRUM_LEN + 1u), 0.0);
-    let k       = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
-    let t0      = k / f32(VIS_SPECTRUM_LEN);
-    let t1      = (k + 1.0) / f32(VIS_SPECTRUM_LEN);
-    let e0      = min(1.0 + k + t0 * t0 * extra, max_bin - 1.0);
-    let e1      = min(max(1.0 + (k + 1.0) + t1 * t1 * extra, e0 + 1.0), max_bin);
+    let extra = max(max_bin - f32(VIS_SPECTRUM_LEN + 1u), 0.0);
+    let k = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
+    let t0 = k / f32(VIS_SPECTRUM_LEN);
+    let t1 = (k + 1.0) / f32(VIS_SPECTRUM_LEN);
+    let e0 = min(1.0 + k + t0 * t0 * extra, max_bin - 1.0);
+    let e1 = min(max(1.0 + (k + 1.0) + t1 * t1 * extra, e0 + 1.0), max_bin);
     return 0.5 * (e0 + e1 - 1.0) * (sr / 1024.0);
 }
 
 // Linearly interpolated lookup into `vis_audio.history[128]` at normalized age `t` in [0, 1].
 fn vis_sample_history(t: f32) -> vec4<f32> {
     let idx_f = clamp(t, 0.0, 1.0) * f32(VIS_HISTORY_LEN - 1u);
-    let i0    = u32(floor(idx_f));
-    let i1    = min(i0 + 1u, VIS_HISTORY_LEN - 1u);
+    let i0 = u32(floor(idx_f));
+    let i1 = min(i0 + 1u, VIS_HISTORY_LEN - 1u);
     return mix(vis_audio.history[i0], vis_audio.history[i1], fract(idx_f));
 }
 
 // Bilinear lookup into `vis_audio.spectrum_history[8192]` at normalized `(bin_t, frame_t)`.
 fn vis_sample_spectrum_history(bin_t: f32, frame_t: f32) -> f32 {
-    let bf    = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
-    let b0    = u32(floor(bf));
-    let b1    = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
-    let fb    = fract(bf);
+    let bf = clamp(bin_t, 0.0, 1.0) * f32(VIS_SPECTRUM_LEN - 1u);
+    let b0 = u32(floor(bf));
+    let b1 = min(b0 + 1u, VIS_SPECTRUM_LEN - 1u);
+    let fb = fract(bf);
 
-    let rf    = clamp(frame_t, 0.0, 1.0) * f32(VIS_HISTORY_LEN - 1u);
-    let r0    = u32(floor(rf));
-    let r1    = min(r0 + 1u, VIS_HISTORY_LEN - 1u);
-    let fr    = fract(rf);
+    let rf = clamp(frame_t, 0.0, 1.0) * f32(VIS_HISTORY_LEN - 1u);
+    let r0 = u32(floor(rf));
+    let r1 = min(r0 + 1u, VIS_HISTORY_LEN - 1u);
+    let fr = fract(rf);
 
     let base0 = r0 * VIS_SPECTRUM_LEN;
     let base1 = r1 * VIS_SPECTRUM_LEN;
-    let v0    = mix(vis_audio.spectrum_history[base0 + b0], vis_audio.spectrum_history[base0 + b1], fb);
-    let v1    = mix(vis_audio.spectrum_history[base1 + b0], vis_audio.spectrum_history[base1 + b1], fb);
+    let v0 = mix(
+            vis_audio.spectrum_history[base0 + b0],
+            vis_audio.spectrum_history[base0 + b1],
+            fb,
+        );
+    let v1 = mix(
+            vis_audio.spectrum_history[base1 + b0],
+            vis_audio.spectrum_history[base1 + b1],
+            fb,
+        );
     return mix(v0, v1, fr);
 }
 
@@ -382,16 +394,16 @@ fn vis_is_light() -> bool {
 // Peak-normalized primary theme accent (falls back cleanly if unset or black).
 fn vis_theme_accent() -> vec3<f32> {
     let raw = max(vis_uniforms.theme_accent.rgb, vec3<f32>(0.0));
-    let mx  = max(raw.r, max(raw.g, raw.b));
+    let mx = max(raw.r, max(raw.g, raw.b));
     return select(vec3<f32>(0.14, 0.72, 0.96), raw / mx, mx > 0.05);
 }
 
 // Softly vignetted studio surface anchored to the active theme's background.
 fn vis_theme_backdrop(uv: vec2<f32>) -> vec3<f32> {
-    let c   = uv * 2.0 - vec2<f32>(1.0);
+    let c = uv * 2.0 - vec2<f32>(1.0);
     let vig = 1.0 - smoothstep(0.25, 1.55, length(c)) * 0.35;
-    let bg  = max(vis_uniforms.theme_bg.rgb, vec3<f32>(0.0));
-    if (vis_is_light()) {
+    let bg = max(vis_uniforms.theme_bg.rgb, vec3<f32>(0.0));
+    if vis_is_light() {
         // Subtle paper vignette keeping high contrast for ink traces.
         let edge_shade = mix(bg * 0.88, bg, vig);
         return clamp(edge_shade, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -408,7 +420,7 @@ fn vis_tonemap(col: vec3<f32>, shoulder: f32) -> vec3<f32> {
 
 // Perceptually tilted, sqrt-compressed spectrum lookup at normalized `bin_t` in [0, 1].
 fn vis_band_level(bin_t: f32) -> f32 {
-    let raw  = vis_sample_spectrum(bin_t);
+    let raw = vis_sample_spectrum(bin_t);
     let tilt = mix(1.0, 3.2, clamp(bin_t, 0.0, 1.0));
     return sqrt(clamp(raw * tilt * 2.5, 0.0, 1.0));
 }
@@ -416,7 +428,7 @@ fn vis_band_level(bin_t: f32) -> f32 {
 // Theme-aware glow: adds luminous tint on dark themes, inks/mixes on light themes.
 fn vis_glow(base: vec3<f32>, tint: vec3<f32>, amount: f32) -> vec3<f32> {
     let a = max(amount, 0.0);
-    if (vis_is_light()) {
+    if vis_is_light() {
         return mix(base, tint, clamp(a, 0.0, 1.0));
     }
     return base + tint * a;

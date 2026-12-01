@@ -14,3 +14,10 @@ repos:
     hooks:
       - id: cargo-fmt
       - id: cargo-clippy
+  - repo: local
+    hooks:
+      - id: wgslfmt
+        name: wgslfmt
+        language: system
+        entry: wgslfmt
+        files: \.wgsl$
