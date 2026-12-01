@@ -10,6 +10,7 @@
   * On Windows, the application can now load with video support disabled
     when GStreamer is not installed.
     Previously, it would just crash because of missing DLLs.
+  * The light theme is now less blinding.
 
 ## v0.6.0 (2026-11-21)
 

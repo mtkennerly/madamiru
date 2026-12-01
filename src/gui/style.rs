@@ -35,6 +35,7 @@ pub struct VisualizerColors {
 pub struct Theme {
     source: config::View,
     background: Color,
+    modal_background: Color,
     field: Color,
     text: Color,
     text_button: Color,
@@ -46,11 +47,13 @@ pub struct Theme {
 
 impl Theme {
     pub fn new(config: &config::View) -> Self {
+        let light_text = rgb8!(26, 29, 34);
         let light = Self {
             source: *config,
-            background: Color::WHITE,
-            field: rgb8!(230, 230, 230),
-            text: Color::BLACK,
+            background: rgb8!(246, 247, 249),
+            modal_background: light_text.alpha(0.22),
+            field: rgb8!(222, 225, 230),
+            text: light_text,
             text_button: Color::WHITE,
             text_selection: Color::from_rgb(0.8, 0.8, 1.0),
             positive: rgb8!(28, 107, 223),
@@ -60,12 +63,16 @@ impl Theme {
 
         match config.theme {
             config::Theme::Light => light,
-            config::Theme::Dark => Self {
-                background: rgb8!(41, 41, 41),
-                field: rgb8!(74, 74, 74),
-                text: Color::WHITE,
-                ..light
-            },
+            config::Theme::Dark => {
+                let dark_field = rgb8!(74, 74, 74);
+                Self {
+                    background: rgb8!(41, 41, 41),
+                    modal_background: dark_field.alpha(0.5),
+                    field: dark_field,
+                    text: Color::WHITE,
+                    ..light
+                }
+            }
         }
     }
 
@@ -158,7 +165,7 @@ impl iced::widget::overlay::menu::Catalog for Theme {
             },
             text_color: self.text,
             selected_background: self.positive.into(),
-            selected_text_color: Color::WHITE,
+            selected_text_color: self.text_button,
             shadow: Shadow::default(),
         }
     }
@@ -285,7 +292,7 @@ impl container::Catalog for Theme {
                 Container::PlayerGroup { .. } => self.field.alpha(0.3).into(),
                 Container::PlayerGroupControls => self.field.into(),
                 Container::PlayerGroupTitle => self.field.alpha(0.45).into(),
-                Container::ModalBackground => self.field.alpha(0.5).into(),
+                Container::ModalBackground => self.modal_background.into(),
                 Container::Tooltip => self.field.into(),
                 Container::FileDrag => self.field.alpha(0.9).into(),
                 _ => self.background.into(),
@@ -474,7 +481,7 @@ impl pick_list::Catalog for Theme {
             },
             background: self.field.alpha(0.6).into(),
             text_color: self.text,
-            placeholder_color: iced::Color::BLACK,
+            placeholder_color: self.text.alpha(0.5),
             handle_color: self.text,
         };
 
