@@ -3218,6 +3218,7 @@ dependencies = [
  "symphonia",
  "symphonia-adapter-libopus",
  "system-deps 9.0.1",
+ "tempfile",
  "test-case",
  "tokio",
  "tree_magic_mini",

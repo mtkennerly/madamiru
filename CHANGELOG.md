@@ -11,6 +11,10 @@
     when GStreamer is not installed.
     Previously, it would just crash because of missing DLLs.
   * The light theme is now less blinding.
+* Fixed:
+  * Previously, the first media selected would tend to be the same
+    due to the order in which the application would scan your files.
+    Now, the scan order is properly randomized (excluding sequential sources).
 
 ## v0.6.0 (2026-11-21)
 

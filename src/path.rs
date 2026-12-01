@@ -569,6 +569,21 @@ impl StrictPath {
         self.as_std_path_buf()?.read_dir()
     }
 
+    pub fn read_dir_files(&self) -> std::io::Result<Vec<StrictPath>> {
+        let mut files = Vec::new();
+        for entry in self.read_dir()?.flatten() {
+            let is_file = match entry.file_type() {
+                Ok(ft) if ft.is_file() => true,
+                Ok(ft) if ft.is_dir() => false,
+                _ => entry.path().is_file(),
+            };
+            if is_file {
+                files.push(StrictPath::from(entry.path()));
+            }
+        }
+        Ok(files)
+    }
+
     pub fn file_stem(&self) -> Option<String> {
         self.as_std_path_buf()
             .ok()?

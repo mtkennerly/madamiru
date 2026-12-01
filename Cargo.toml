@@ -68,6 +68,7 @@ system-deps = "9.0.1"
 [dev-dependencies]
 naga = { version = "27.0.3", features = ["wgsl-in"] }
 pretty_assertions = "1.4.1"
+tempfile = "3.27.0"
 test-case = "3.4.1"
 velcro = "0.5.4"
 

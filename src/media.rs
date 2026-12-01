@@ -1,8 +1,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use itertools::Itertools;
+use rand::seq::SliceRandom;
 
 use crate::{lang, path::StrictPath};
+
+const MAX_INLINE_IDENTIFY: usize = 16;
 
 mod placeholder {
     pub const PLAYLIST: &str = "<playlist>";
@@ -435,6 +438,24 @@ impl Media {
     }
 }
 
+pub fn order_sources_for_scan(sources: Vec<Source>) -> Vec<Source> {
+    let mut random_sources: Vec<_> = sources
+        .iter()
+        .filter(|s| s.order() == SourceOrder::Random)
+        .cloned()
+        .collect();
+    random_sources.shuffle(&mut rand::rng());
+
+    let mut random_iter = random_sources.into_iter();
+    sources
+        .into_iter()
+        .map(|source| match source.order() {
+            SourceOrder::Random => random_iter.next().unwrap_or(source),
+            SourceOrder::Sequential => source,
+        })
+        .collect()
+}
+
 pub type SourceMap = HashMap<SourceKey, HashSet<Media>>;
 
 #[derive(Debug, Default, Clone)]
@@ -499,46 +520,45 @@ impl Collection {
                             }]
                         } else if path.is_dir() {
                             log::debug!("Source is directory: {path:?}");
-                            let mut files: Vec<_> =
-                                path.joined("*").glob().into_iter().filter(|x| x.is_file()).collect();
-                            match original_source.order() {
-                                SourceOrder::Random => files
-                                    .into_iter()
-                                    .map(|file| {
-                                        log::debug!("Found file from directory: {file:?} <- {path:?}");
-                                        Scan::Identify {
-                                            path: file,
-                                            source: original_source.clone(),
-                                            context,
-                                        }
-                                    })
-                                    .collect(),
+                            let mut files = match path.read_dir_files() {
+                                Ok(files) => files,
+                                Err(error) => {
+                                    log::error!("Failed to read directory: {path:?} | {error:?}");
+                                    vec![]
+                                }
+                            };
+                            let mut inline_budget = match original_source.order() {
+                                SourceOrder::Random => {
+                                    files.shuffle(&mut rand::rng());
+                                    MAX_INLINE_IDENTIFY
+                                }
                                 SourceOrder::Sequential => {
                                     files.sort();
-                                    let mut scans = Vec::with_capacity(files.len());
-                                    let mut found_first = false;
-                                    for file in files {
-                                        log::debug!("Found file from directory: {file:?} <- {path:?}");
-                                        if !found_first {
-                                            if let Some(media) = Media::identify(&file) {
-                                                scans.push(Scan::Found {
-                                                    media,
-                                                    source: original_source.clone(),
-                                                    context,
-                                                });
-                                                found_first = true;
-                                            }
-                                        } else {
-                                            scans.push(Scan::Identify {
-                                                path: file,
-                                                source: original_source.clone(),
-                                                context,
-                                            });
-                                        }
-                                    }
-                                    scans
+                                    usize::MAX
                                 }
+                            };
+                            let mut scans = Vec::with_capacity(files.len());
+                            for file in files {
+                                log::debug!("Found file from directory: {file:?} <- {path:?}");
+                                if inline_budget > 0 {
+                                    inline_budget -= 1;
+                                    if let Some(media) = Media::identify(&file) {
+                                        scans.push(Scan::Found {
+                                            media,
+                                            source: original_source.clone(),
+                                            context,
+                                        });
+                                        inline_budget = 0;
+                                    }
+                                    continue;
+                                }
+                                scans.push(Scan::Identify {
+                                    path: file,
+                                    source: original_source.clone(),
+                                    context,
+                                });
                             }
+                            scans
                         } else if path.is_symlink() {
                             log::debug!("Source is symlink: {path:?}");
                             match path.interpreted() {
@@ -561,19 +581,27 @@ impl Collection {
                             vec![]
                         }
                     }
-                    Source::Glob { pattern, .. } => StrictPath::new(pattern.clone())
-                        .glob()
-                        .into_iter()
-                        .map(|file| {
-                            log::debug!("Found file from glob: {file:?} <- {pattern}");
-                            Scan::Source {
-                                source: Source::new_path(file),
-                                original_source: Some(original_source.clone()),
-                                playlist: playlist.clone(),
-                                context,
+                    Source::Glob { pattern, .. } => {
+                        let mut matches = StrictPath::new(pattern.clone()).glob();
+                        match original_source.order() {
+                            SourceOrder::Random => {
+                                matches.shuffle(&mut rand::rng());
                             }
-                        })
-                        .collect(),
+                            SourceOrder::Sequential => {}
+                        }
+                        matches
+                            .into_iter()
+                            .map(|file| {
+                                log::debug!("Found file from glob: {file:?} <- {pattern}");
+                                Scan::Source {
+                                    source: Source::new_path(file),
+                                    original_source: Some(original_source.clone()),
+                                    playlist: playlist.clone(),
+                                    context,
+                                }
+                            })
+                            .collect()
+                    }
                 }
             }
             Scan::Identify { path, source, context } => match Media::identify(&path) {
@@ -598,8 +626,6 @@ impl Collection {
     }
 
     pub fn one_new(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
-        use rand::seq::SliceRandom;
-
         let is_eligible = |media: &&Media| !self.errored.contains(*media) && !old.contains(*media);
         let all_sequential = !sources.is_empty()
             && sources.iter().all(|s| match s.order() {
@@ -838,5 +864,172 @@ mod tests {
             Some(a2.clone()),
             collection.one_new(&sources, HashSet::from([&a1]), Some(&a1))
         );
+    }
+
+    fn write_file(dir: &tempfile::TempDir, rel: &str, bytes: &[u8]) {
+        let full = dir.path().join(rel);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(full, bytes).unwrap();
+    }
+
+    fn write_gif(dir: &tempfile::TempDir, rel: &str) {
+        write_file(dir, rel, b"GIF89a\x01\x00\x01\x00\x00\x00\x00;");
+    }
+
+    fn scan_source(source: Source) -> Vec<Scan> {
+        Collection::find(Scan::Source {
+            source,
+            original_source: None,
+            playlist: None,
+            context: RefreshContext::Launch,
+        })
+    }
+
+    fn drain_scans(initial: Vec<Scan>) -> HashSet<Media> {
+        let mut found = HashSet::new();
+        let mut queue = initial;
+        while let Some(scan) = queue.pop() {
+            match scan {
+                Scan::Found { media, .. } => {
+                    found.insert(media);
+                }
+                other => {
+                    queue.extend(Collection::find(other));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn random_directory_first_media_is_distributed_and_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..20 {
+            write_gif(&dir, &format!("{i:02}.gif"));
+        }
+        write_file(&dir, "notes.txt", b"not media");
+        write_gif(&dir, "nested/ignored.gif");
+
+        let source = Source::new_path(StrictPath::from(dir.path()));
+        let mut first_picks = HashSet::new();
+        let mut complete = HashSet::new();
+
+        for trial in 0..20 {
+            let scans = scan_source(source.clone());
+
+            match scans.first() {
+                Some(Scan::Found { media, .. }) => {
+                    first_picks.insert(media.clone());
+                }
+                other => panic!("expected first scan to be Scan::Found, got {other:?}"),
+            }
+
+            if trial == 0 {
+                complete = drain_scans(scans);
+            }
+        }
+
+        assert!(
+            first_picks.len() > 1,
+            "expected random directory scans to vary the first media"
+        );
+        assert_eq!(20, complete.len());
+    }
+
+    #[test]
+    fn sequential_directory_returns_first_alphabetically() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..10 {
+            write_gif(&dir, &format!("{i:02}.gif"));
+        }
+        write_file(&dir, "00_readme.txt", b"not media");
+
+        let mut source = Source::new_path(StrictPath::from(dir.path()));
+        source.set_order(SourceOrder::Sequential);
+
+        let scans = scan_source(source);
+
+        match scans.first() {
+            Some(Scan::Found { media, .. }) => {
+                assert_eq!(Some("00.gif".to_string()), media.path().leaf());
+            }
+            other => panic!("expected first scan to be Scan::Found, got {other:?}"),
+        }
+
+        assert_eq!(10, drain_scans(scans).len());
+    }
+
+    #[test]
+    fn directory_with_glob_metacharacters_in_name_is_scanned() {
+        let root = tempfile::tempdir().unwrap();
+        write_gif(&root, "[2025] album/a.gif");
+        write_gif(&root, "[2025] album/b.gif");
+
+        let album = root.path().join("[2025] album");
+        let scans = scan_source(Source::new_path(StrictPath::from(album.as_path())));
+
+        assert_eq!(2, drain_scans(scans).len());
+    }
+
+    #[test]
+    fn random_glob_shuffles_results_and_matches_sequential() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..20 {
+            write_gif(&dir, &format!("dir_{i:02}/a.gif"));
+        }
+
+        let pattern = format!("{}/**/*.gif", StrictPath::from(dir.path()).render());
+        let random_source = Source::new_glob(pattern.clone());
+        let mut seq_source = Source::new_glob(pattern);
+        seq_source.set_order(SourceOrder::Sequential);
+
+        let mut first_scans = HashSet::new();
+        let mut random_complete = HashSet::new();
+
+        for trial in 0..20 {
+            let scans = scan_source(random_source.clone());
+
+            if let Some(first) = scans.first() {
+                first_scans.insert(first.clone());
+            }
+
+            if trial == 0 {
+                random_complete = drain_scans(scans);
+            }
+        }
+
+        assert!(first_scans.len() > 1, "expected random glob scans to shuffle matches");
+
+        let seq_complete = drain_scans(scan_source(seq_source));
+
+        assert_eq!(20, seq_complete.len());
+        assert_eq!(seq_complete, random_complete);
+    }
+
+    #[test]
+    fn order_sources_for_scan_preserves_sequential_and_shuffles_random() {
+        let mut seq1 = Source::new_path(StrictPath::new("/seq1"));
+        seq1.set_order(SourceOrder::Sequential);
+        let mut seq2 = Source::new_path(StrictPath::new("/seq2"));
+        seq2.set_order(SourceOrder::Sequential);
+
+        let mut sources = vec![seq1.clone()];
+        for i in 0..10 {
+            sources.push(Source::new_path(StrictPath::new(format!("/rnd{i}"))));
+        }
+        sources.push(seq2.clone());
+
+        let mut first_randoms = HashSet::new();
+        for _ in 0..20 {
+            let ordered = order_sources_for_scan(sources.clone());
+            assert_eq!(sources.len(), ordered.len());
+            assert_eq!(seq1, ordered[0]);
+            assert_eq!(seq2, ordered[ordered.len() - 1]);
+            first_randoms.insert(ordered[1].clone());
+        }
+
+        assert!(first_randoms.len() > 1);
     }
 }

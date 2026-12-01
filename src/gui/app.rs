@@ -417,7 +417,7 @@ impl App {
         log::info!("Finding media ({context:?})");
         let mut tasks = vec![];
 
-        for source in sources {
+        for source in media::order_sources_for_scan(sources) {
             let playlist = playlist.clone();
             tasks.push(Task::future(async move {
                 match tokio::task::spawn_blocking(move || {
