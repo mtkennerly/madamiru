@@ -16,6 +16,8 @@
     Previously, it would just crash because of missing DLLs.
   * The light theme is now less blinding.
 * Fixed:
+  * If a file is renamed or deleted, it will now be skipped automatically
+    instead of getting stuck on an error message until you refresh.
   * TypeScript (`.ts`) files are no longer misidentified as MPEG-TS video.
   * Previously, the first media selected would tend to be the same
     due to the order in which the application would scan your files.

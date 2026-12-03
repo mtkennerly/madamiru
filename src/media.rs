@@ -279,6 +279,11 @@ pub enum Scan {
         media: Media,
         context: RefreshContext,
     },
+    Prune {
+        source: Source,
+        missing: Vec<Media>,
+        context: RefreshContext,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -521,11 +526,51 @@ pub struct Collection {
 impl Collection {
     pub fn clear(&mut self) {
         self.media.clear();
+        self.errored.clear();
+    }
+
+    fn prune_errored(&mut self) {
+        self.errored
+            .retain(|media| self.media.values().any(|known| known.contains(media)));
     }
 
     pub fn prune(&mut self, sources: &[Source]) {
         let keys: HashSet<_> = sources.iter().map(Source::key).collect();
         self.media.retain(|k, _| keys.contains(k));
+        self.prune_errored();
+    }
+
+    pub fn media_for_source(&self, source: &Source) -> Vec<Media> {
+        self.media
+            .get(&source.key())
+            .map(|known| known.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn remove_all(&mut self, source: &Source, missing: &[Media]) -> bool {
+        let mut removed = false;
+        if let Some(known) = self.media.get_mut(&source.key()) {
+            for media in missing {
+                if known.remove(media) {
+                    removed = true;
+                }
+            }
+        }
+        if removed {
+            self.prune_errored();
+        }
+        removed
+    }
+
+    pub fn remove_media(&mut self, media: &Media) {
+        for known in self.media.values_mut() {
+            known.remove(media);
+        }
+        self.errored.remove(media);
+    }
+
+    pub fn find_missing(known: Vec<Media>) -> Vec<Media> {
+        known.into_iter().filter(|media| !media.path().is_file()).collect()
     }
 
     pub fn mark_error(&mut self, media: &Media) {
@@ -663,11 +708,24 @@ impl Collection {
                 None => vec![],
             },
             Scan::Found { media, source, context } => vec![Scan::Found { media, source, context }],
+            Scan::Prune {
+                source,
+                missing,
+                context,
+            } => vec![Scan::Prune {
+                source,
+                missing,
+                context,
+            }],
         }
     }
 
     pub fn insert(&mut self, source: Source, media: Media) {
-        self.media.entry(source.key()).or_default().insert(media);
+        let known = self.media.entry(source.key()).or_default();
+        if !known.contains(&media) {
+            known.retain(|existing| existing.path() != media.path());
+            known.insert(media);
+        }
     }
 
     fn ordered_media(&self, source: &Source) -> Vec<&Media> {
@@ -679,7 +737,7 @@ impl Collection {
         items
     }
 
-    pub fn one_new(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
+    fn pick_one(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
         let is_eligible = |media: &&Media| !self.errored.contains(*media) && !old.contains(*media);
         let all_sequential = !sources.is_empty()
             && sources.iter().all(|s| match s.order() {
@@ -743,6 +801,17 @@ impl Collection {
         candidates.shuffle(&mut rand::rng());
 
         candidates.into_iter().next().cloned()
+    }
+
+    pub fn one_new(&mut self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
+        loop {
+            let media = self.pick_one(sources, old.clone(), current)?;
+            if media.path().is_file() {
+                return Some(media);
+            }
+            log::debug!("Removing missing media: {:?}", media.path());
+            self.remove_media(&media);
+        }
     }
 
     pub fn all_for_sources(&self, sources: &[Source]) -> BTreeSet<&Media> {
@@ -865,18 +934,18 @@ mod tests {
 
         let sources = vec![source];
 
-        assert_eq!(Some(m1.clone()), collection.one_new(&sources, HashSet::new(), None));
+        assert_eq!(Some(m1.clone()), collection.pick_one(&sources, HashSet::new(), None));
         assert_eq!(
             Some(m2.clone()),
-            collection.one_new(&sources, HashSet::from([&m1]), Some(&m1))
+            collection.pick_one(&sources, HashSet::from([&m1]), Some(&m1))
         );
         assert_eq!(
             Some(m3.clone()),
-            collection.one_new(&sources, HashSet::from([&m2]), Some(&m2))
+            collection.pick_one(&sources, HashSet::from([&m2]), Some(&m2))
         );
         assert_eq!(
             Some(m1.clone()),
-            collection.one_new(&sources, HashSet::from([&m3]), Some(&m3))
+            collection.pick_one(&sources, HashSet::from([&m3]), Some(&m3))
         );
     }
 
@@ -904,18 +973,18 @@ mod tests {
 
         let sources = vec![s1, s2];
 
-        assert_eq!(Some(a1.clone()), collection.one_new(&sources, HashSet::new(), None));
+        assert_eq!(Some(a1.clone()), collection.pick_one(&sources, HashSet::new(), None));
         assert_eq!(
             Some(a2.clone()),
-            collection.one_new(&sources, HashSet::from([&a1]), Some(&a1))
+            collection.pick_one(&sources, HashSet::from([&a1]), Some(&a1))
         );
         assert_eq!(
             Some(b1.clone()),
-            collection.one_new(&sources, HashSet::from([&a2]), Some(&a2))
+            collection.pick_one(&sources, HashSet::from([&a2]), Some(&a2))
         );
         assert_eq!(
             Some(a1.clone()),
-            collection.one_new(&sources, HashSet::from([&b1]), Some(&b1))
+            collection.pick_one(&sources, HashSet::from([&b1]), Some(&b1))
         );
     }
 
@@ -945,7 +1014,7 @@ mod tests {
         // While in sequential source, next must be a2.
         assert_eq!(
             Some(a2.clone()),
-            collection.one_new(&sources, HashSet::from([&a1]), Some(&a1))
+            collection.pick_one(&sources, HashSet::from([&a1]), Some(&a1))
         );
     }
 
@@ -1054,6 +1123,78 @@ mod tests {
         let scans = scan_source(Source::new_path(StrictPath::from(album.as_path())));
 
         assert_eq!(2, drain_scans(scans).len());
+    }
+
+    #[test]
+    fn find_missing_detects_renamed_and_deleted_directory_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_gif(&dir, "keep.gif");
+        write_gif(&dir, "rename_me.gif");
+        write_gif(&dir, "delete_me.gif");
+
+        let source = Source::new_path(StrictPath::from(dir.path()));
+        let mut collection = Collection::default();
+        for media in drain_scans(scan_source(source.clone())) {
+            collection.insert(source.clone(), media);
+        }
+        assert_eq!(3, collection.media_for_source(&source).len());
+
+        let renamed_old = Media::Image {
+            path: StrictPath::from(dir.path().join("rename_me.gif")).normalized(),
+        };
+        let deleted = Media::Image {
+            path: StrictPath::from(dir.path().join("delete_me.gif")).normalized(),
+        };
+        let kept = Media::Image {
+            path: StrictPath::from(dir.path().join("keep.gif")).normalized(),
+        };
+        collection.mark_error(&deleted);
+
+        std::fs::rename(dir.path().join("rename_me.gif"), dir.path().join("renamed.gif")).unwrap();
+        std::fs::remove_file(dir.path().join("delete_me.gif")).unwrap();
+
+        let missing = Collection::find_missing(collection.media_for_source(&source));
+        let missing_set: HashSet<_> = missing.iter().cloned().collect();
+        assert_eq!(HashSet::from([renamed_old.clone(), deleted.clone()]), missing_set);
+
+        assert!(collection.remove_all(&source, &missing));
+        assert!(!collection.is_error(&deleted));
+        assert_eq!(vec![kept], collection.media_for_source(&source));
+    }
+
+    #[test]
+    fn one_new_skips_and_removes_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_gif(&dir, "01.gif");
+        write_gif(&dir, "02.gif");
+        write_gif(&dir, "03.gif");
+
+        let mut source = Source::new_path(StrictPath::from(dir.path()));
+        source.set_order(SourceOrder::Sequential);
+
+        let mut collection = Collection::default();
+        for media in drain_scans(scan_source(source.clone())) {
+            collection.insert(source.clone(), media);
+        }
+
+        let m1 = Media::Image {
+            path: StrictPath::from(dir.path().join("01.gif")).normalized(),
+        };
+        let m2 = Media::Image {
+            path: StrictPath::from(dir.path().join("02.gif")).normalized(),
+        };
+        let m3 = Media::Image {
+            path: StrictPath::from(dir.path().join("03.gif")).normalized(),
+        };
+
+        std::fs::remove_file(dir.path().join("02.gif")).unwrap();
+
+        let sources = vec![source.clone()];
+        assert_eq!(
+            Some(m3.clone()),
+            collection.one_new(&sources, HashSet::from([&m1]), Some(&m1))
+        );
+        assert!(!collection.media_for_source(&source).contains(&m2));
     }
 
     #[test]

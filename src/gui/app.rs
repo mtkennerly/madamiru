@@ -169,6 +169,7 @@ impl App {
                         playlist.sources(),
                         media::RefreshContext::Launch,
                         playlist_path.clone(),
+                        None,
                     ));
                     Self::load_playlist(playlist)
                 }
@@ -192,6 +193,7 @@ impl App {
                     sources,
                     media::RefreshContext::Launch,
                     playlist_path.clone(),
+                    None,
                 ));
                 grids
             }
@@ -418,20 +420,33 @@ impl App {
         sources: Vec<media::Source>,
         context: media::RefreshContext,
         playlist: Option<StrictPath>,
+        collection: Option<&media::Collection>,
     ) -> Task<Message> {
         log::info!("Finding media ({context:?})");
         let mut tasks = vec![];
 
         for source in media::order_sources_for_scan(sources) {
             let playlist = playlist.clone();
+            let known = collection
+                .map(|collection| collection.media_for_source(&source))
+                .unwrap_or_default();
             tasks.push(Task::future(async move {
                 match tokio::task::spawn_blocking(move || {
-                    media::Collection::find(media::Scan::Source {
-                        source,
+                    let mut scans = media::Collection::find(media::Scan::Source {
+                        source: source.clone(),
                         original_source: None,
                         playlist,
                         context,
-                    })
+                    });
+                    let missing = media::Collection::find_missing(known);
+                    if !missing.is_empty() {
+                        scans.push(media::Scan::Prune {
+                            source,
+                            missing,
+                            context,
+                        });
+                    }
+                    scans
                 })
                 .await
                 {
@@ -1171,16 +1186,17 @@ impl App {
                                 }
                             }
                             self.refresh(context);
-                            return Self::find_media(sources, context, self.playlist_path.clone());
+                            return Self::find_media(sources, context, self.playlist_path.clone(), Some(&self.media));
                         }
                         modal::Update::PlayMedia { grid_id, media } => {
-                            if let Some(grid) = self.grids.get_mut(grid_id) {
-                                grid.add_player_with_media(
+                            if let Some(grid) = self.grids.get_mut(grid_id)
+                                && grid.add_player_with_media(
                                     media,
                                     &mut self.media,
                                     &self.config.playback,
                                     &self.custom_visualizers,
-                                );
+                                )
+                            {
                                 self.playlist_dirty = true;
                             }
                         }
@@ -1199,6 +1215,7 @@ impl App {
                 self.all_sources(),
                 media::RefreshContext::Automatic,
                 self.playlist_path.clone(),
+                Some(&self.media),
             ),
             Message::MediaScanned(scans) => {
                 let mut tasks = vec![];
@@ -1207,6 +1224,15 @@ impl App {
                         media::Scan::Found { source, media, context } => {
                             self.media.insert(source, media);
                             self.refresh(context);
+                        }
+                        media::Scan::Prune {
+                            source,
+                            missing,
+                            context,
+                        } => {
+                            if self.media.remove_all(&source, &missing) {
+                                self.refresh(context);
+                            }
                         }
                         scan => {
                             tasks.push(Self::find_media_one(scan));
@@ -1510,7 +1536,12 @@ impl App {
                         let context = media::RefreshContext::Playlist;
                         self.grids = Self::load_playlist(playlist);
                         self.refresh(context);
-                        Self::find_media(self.all_sources(), context, self.playlist_path.clone())
+                        Self::find_media(
+                            self.all_sources(),
+                            context,
+                            self.playlist_path.clone(),
+                            Some(&self.media),
+                        )
                     }
                     Err(e) => {
                         self.show_error(e);
@@ -1562,6 +1593,7 @@ impl App {
                                 .collect(),
                             media::RefreshContext::Edit,
                             self.playlist_path.clone(),
+                            Some(&self.media),
                         )
                     }
                     Err(e) => {

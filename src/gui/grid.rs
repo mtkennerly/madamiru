@@ -373,16 +373,16 @@ impl Grid {
         };
 
         for player in self.players.iter_mut() {
-            if player.is_error() && !force {
+            let old_media = player.media();
+            let outdated = old_media
+                .map(|old_media| collection.is_outdated(old_media, &self.sources))
+                .unwrap_or(true);
+
+            if player.is_error() && !force && !outdated {
                 continue;
             }
 
-            let old_media = player.media();
-            let refresh = force
-                || old_media
-                    .map(|old_media| collection.is_outdated(old_media, &self.sources))
-                    .unwrap_or(true)
-                || player.is_error();
+            let refresh = force || outdated || player.is_error();
 
             if refresh {
                 if let Some(old_media) = old_media {
@@ -435,7 +435,12 @@ impl Grid {
         collection: &mut media::Collection,
         playback: &Playback,
         custom_visualizers: &CustomVisualizers,
-    ) {
+    ) -> bool {
+        if !media.path().is_file() {
+            collection.remove_media(&media);
+            return false;
+        }
+
         let playback = self.playback(playback);
 
         match Player::new(&media, &playback, custom_visualizers) {
@@ -447,6 +452,8 @@ impl Grid {
                 self.players.push(player);
             }
         }
+
+        true
     }
 
     pub fn player(&self, player_id: player::Id) -> Option<&Player> {
