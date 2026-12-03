@@ -312,14 +312,6 @@ pub mod thing {
         translate("thing-settings")
     }
 
-    pub fn shader() -> String {
-        translate("thing-shader")
-    }
-
-    pub fn shaders() -> String {
-        translate("thing-shaders")
-    }
-
     pub fn sources() -> String {
         translate("thing-sources")
     }
@@ -340,43 +332,43 @@ pub mod thing {
         }
     }
 
-    pub mod shader {
+    pub mod visualizer {
         use super::*;
 
         pub fn chladni_plate() -> String {
-            translate("thing-shader-chladni-plate")
+            translate("thing-visualizer-chladni-plate")
         }
 
         pub fn chromagram_astrolabe() -> String {
-            translate("thing-shader-chromagram-astrolabe")
+            translate("thing-visualizer-chromagram-astrolabe")
         }
 
         pub fn liquid_marbling() -> String {
-            translate("thing-shader-liquid-marbling")
+            translate("thing-visualizer-liquid-marbling")
         }
 
         pub fn phosphor_vectorscope() -> String {
-            translate("thing-shader-phosphor-vectorscope")
+            translate("thing-visualizer-phosphor-vectorscope")
         }
 
         pub fn pillar_spectrum() -> String {
-            translate("thing-shader-pillar-spectrum")
+            translate("thing-visualizer-pillar-spectrum")
         }
 
         pub fn ridgeline_terrain() -> String {
-            translate("thing-shader-ridgeline-terrain")
+            translate("thing-visualizer-ridgeline-terrain")
         }
 
         pub fn shimmer_lattice() -> String {
-            translate("thing-shader-shimmer-lattice")
+            translate("thing-visualizer-shimmer-lattice")
         }
 
         pub fn tectonic_mosaic() -> String {
-            translate("thing-shader-tectonic-mosaic")
+            translate("thing-visualizer-tectonic-mosaic")
         }
 
         pub fn wave_pool() -> String {
-            translate("thing-shader-wave-pool")
+            translate("thing-visualizer-wave-pool")
         }
     }
 }
@@ -440,8 +432,8 @@ pub mod action {
         translate("action-open-playlist")
     }
 
-    pub fn open_shader_folder() -> String {
-        translate("action-open-shader-folder")
+    pub fn open_visualizer_folder() -> String {
+        translate("action-open-visualizer-folder")
     }
 
     pub fn pause() -> String {
@@ -460,8 +452,8 @@ pub mod action {
         translate("action-play-for-this-many-seconds")
     }
 
-    pub fn reload_custom_shaders() -> String {
-        translate("action-reload-custom-shaders")
+    pub fn reload_custom_visualizers() -> String {
+        translate("action-reload-custom-visualizers")
     }
 
     pub fn reset() -> String {
@@ -538,6 +530,10 @@ pub mod state {
 
     pub fn auto() -> String {
         translate("state-auto")
+    }
+
+    pub fn built_in() -> String {
+        translate("state-built-in")
     }
 
     pub fn custom() -> String {

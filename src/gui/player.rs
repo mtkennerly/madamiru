@@ -27,9 +27,9 @@ use crate::{
     path::StrictPath,
     prelude::{timestamp_hhmmss, timestamp_mmss},
     resource::{
-        config::{self, Playback, Shader},
+        config::{self, Playback, VisualizerEffect},
         playlist::{ContentFit, Orientation, OrientationLimit},
-        shader::CustomShaders,
+        visualizer::CustomVisualizers,
     },
 };
 
@@ -175,9 +175,9 @@ pub enum Event {
     SetLoop(bool),
     SetMute(bool),
     SetVolume(f32),
-    SetShaderOverride(Option<Shader>),
-    MoveShaderOverride(usize, EditDirection),
-    ShowShaderMenu(Option<bool>),
+    SetVisualizerOverride(Option<VisualizerEffect>),
+    MoveVisualizerOverride(usize, EditDirection),
+    ShowVisualizerMenu(Option<bool>),
     Seek(Duration),
     SeekRelative(f64),
     SeekStop,
@@ -212,7 +212,7 @@ pub enum Update {
     EndOfStream,
     Refresh,
     Close,
-    ShaderOverrideCleared,
+    VisualizerOverrideCleared,
 }
 
 impl Update {
@@ -303,9 +303,9 @@ pub enum Player {
         sample_buffer: Arc<std::sync::Mutex<audio::FftSampleBuffers>>,
         spectrum: audio::fft::Spectrum,
         fft_engine: Arc<std::sync::Mutex<audio::fft::FftEngine>>,
-        shader: Option<Shader>,
-        shader_overrides: Vec<Shader>,
-        selecting_shader: bool,
+        visualizer_effect: Option<VisualizerEffect>,
+        visualizer_overrides: Vec<VisualizerEffect>,
+        selecting_visualizer: bool,
         visualizer_time: f32,
         visualizer_dt: f32,
     },
@@ -331,9 +331,9 @@ impl Default for Player {
 
 impl Player {
     #[allow(clippy::result_large_err)]
-    pub fn new(media: &Media, playback: &Playback, custom_shaders: &CustomShaders) -> Result<Self, Self> {
+    pub fn new(media: &Media, playback: &Playback, custom_visualizers: &CustomVisualizers) -> Result<Self, Self> {
         #[cfg(not(feature = "audio"))]
-        let _ = custom_shaders;
+        let _ = custom_visualizers;
 
         match media {
             Media::Image { path } => match Self::load_image(path) {
@@ -402,10 +402,10 @@ impl Player {
             #[cfg(feature = "audio")]
             Media::Audio { path } => match Self::load_audio(path, playback, Duration::from_millis(0)) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => {
-                    let shader = playback.visualizer.pick_shader(
+                    let visualizer_effect = playback.visualizer.pick_effect(
                         &playback.visualizer.mode,
                         spectrum.snapshot().seed,
-                        custom_shaders,
+                        custom_visualizers,
                     );
 
                     Ok(Self::Audio {
@@ -422,9 +422,9 @@ impl Player {
                         sample_buffer,
                         spectrum,
                         fft_engine,
-                        shader,
-                        shader_overrides: Vec::new(),
-                        selecting_shader: false,
+                        visualizer_effect,
+                        visualizer_overrides: Vec::new(),
+                        selecting_visualizer: false,
                         visualizer_time: 0.0,
                         visualizer_dt: 0.0,
                     })
@@ -549,35 +549,40 @@ impl Player {
         Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine))
     }
 
-    pub fn current_shader(&self) -> Option<&Shader> {
+    pub fn current_visualizer_effect(&self) -> Option<&VisualizerEffect> {
         match self {
             #[cfg(feature = "audio")]
-            Self::Audio { shader, .. } => shader.as_ref(),
+            Self::Audio { visualizer_effect, .. } => visualizer_effect.as_ref(),
             _ => None,
         }
     }
 
-    pub fn set_shader(&mut self, next: Option<Shader>) {
+    pub fn set_visualizer_effect(&mut self, next: Option<VisualizerEffect>) {
         #[cfg(feature = "audio")]
-        if let Self::Audio { shader, .. } = self {
-            *shader = next;
+        if let Self::Audio { visualizer_effect, .. } = self {
+            *visualizer_effect = next;
         }
         #[cfg(not(feature = "audio"))]
         let _ = next;
     }
 
-    fn current_shader_overrides(&self) -> Vec<Shader> {
+    fn current_visualizer_overrides(&self) -> Vec<VisualizerEffect> {
         match self {
             #[cfg(feature = "audio")]
-            Self::Audio { shader_overrides, .. } => shader_overrides.clone(),
+            Self::Audio {
+                visualizer_overrides, ..
+            } => visualizer_overrides.clone(),
             _ => Vec::new(),
         }
     }
 
-    fn set_shader_overrides(&mut self, next: Vec<Shader>) {
+    fn set_visualizer_overrides(&mut self, next: Vec<VisualizerEffect>) {
         #[cfg(feature = "audio")]
-        if let Self::Audio { shader_overrides, .. } = self {
-            *shader_overrides = next;
+        if let Self::Audio {
+            visualizer_overrides, ..
+        } = self
+        {
+            *visualizer_overrides = next;
         }
         #[cfg(not(feature = "audio"))]
         let _ = next;
@@ -591,13 +596,18 @@ impl Player {
         }
     }
 
-    pub fn swap_media(&mut self, media: &Media, playback: &Playback, custom_shaders: &CustomShaders) -> Result<(), ()> {
+    pub fn swap_media(
+        &mut self,
+        media: &Media,
+        playback: &Playback,
+        custom_visualizers: &CustomVisualizers,
+    ) -> Result<(), ()> {
         let playback = playback.with_muted_maybe(self.is_muted());
         let hovered = self.is_hovered();
-        let shader_overrides = self.current_shader_overrides();
+        let visualizer_overrides = self.current_visualizer_overrides();
 
         let mut error = false;
-        *self = match Self::new(media, &playback, custom_shaders) {
+        *self = match Self::new(media, &playback, custom_visualizers) {
             Ok(player) => player,
             Err(player) => {
                 error = true;
@@ -606,7 +616,7 @@ impl Player {
         };
 
         self.set_hovered(hovered);
-        self.set_shader_overrides(shader_overrides);
+        self.set_visualizer_overrides(visualizer_overrides);
 
         if error { Err(()) } else { Ok(()) }
     }
@@ -931,17 +941,17 @@ impl Player {
             sample_buffer: _,
             spectrum: _,
             fft_engine: _,
-            shader,
-            shader_overrides,
-            selecting_shader,
+            visualizer_effect,
+            visualizer_overrides,
+            selecting_visualizer,
             visualizer_time,
             visualizer_dt,
         } = self
         {
             let playback = playback.with_paused(*paused).with_muted(sink.volume() == 0.0);
             let position = sink.get_pos();
-            let current_shader = shader.clone();
-            let current_overrides = shader_overrides.clone();
+            let current_effect = visualizer_effect.clone();
+            let current_overrides = visualizer_overrides.clone();
 
             *self = match Self::load_audio(media.path(), &playback, position) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => Self::Audio {
@@ -958,9 +968,9 @@ impl Player {
                     sample_buffer,
                     spectrum,
                     fft_engine,
-                    shader: current_shader,
-                    shader_overrides: current_overrides,
-                    selecting_shader: *selecting_shader,
+                    visualizer_effect: current_effect,
+                    visualizer_overrides: current_overrides,
+                    selecting_visualizer: *selecting_visualizer,
                     visualizer_time: *visualizer_time,
                     visualizer_dt: *visualizer_dt,
                 },
@@ -1025,9 +1035,9 @@ impl Player {
                 Event::SetLoop(_) => None,
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
-                Event::SetShaderOverride(_) => None,
-                Event::MoveShaderOverride(..) => None,
-                Event::ShowShaderMenu(_) => None,
+                Event::SetVisualizerOverride(_) => None,
+                Event::MoveVisualizerOverride(..) => None,
+                Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(_) => None,
                 Event::SeekRelative(_) => None,
                 Event::SeekStop => None,
@@ -1054,9 +1064,9 @@ impl Player {
                 Event::SetLoop(_) => None,
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
-                Event::SetShaderOverride(_) => None,
-                Event::MoveShaderOverride(..) => None,
-                Event::ShowShaderMenu(_) => None,
+                Event::SetVisualizerOverride(_) => None,
+                Event::MoveVisualizerOverride(..) => None,
+                Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(_) => None,
                 Event::SeekRelative(_) => None,
                 Event::SeekStop => None,
@@ -1102,9 +1112,9 @@ impl Player {
                     Some(Update::MuteChanged)
                 }
                 Event::SetVolume(_) => None,
-                Event::SetShaderOverride(_) => None,
-                Event::MoveShaderOverride(..) => None,
-                Event::ShowShaderMenu(_) => None,
+                Event::SetVisualizerOverride(_) => None,
+                Event::MoveVisualizerOverride(..) => None,
+                Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset.min(*duration);
@@ -1175,9 +1185,9 @@ impl Player {
                     Some(Update::MuteChanged)
                 }
                 Event::SetVolume(_) => None,
-                Event::SetShaderOverride(_) => None,
-                Event::MoveShaderOverride(..) => None,
-                Event::ShowShaderMenu(_) => None,
+                Event::SetVisualizerOverride(_) => None,
+                Event::MoveVisualizerOverride(..) => None,
+                Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset.min(*duration);
@@ -1249,9 +1259,9 @@ impl Player {
                     Some(Update::MuteChanged)
                 }
                 Event::SetVolume(_) => None,
-                Event::SetShaderOverride(_) => None,
-                Event::MoveShaderOverride(..) => None,
-                Event::ShowShaderMenu(_) => None,
+                Event::SetVisualizerOverride(_) => None,
+                Event::MoveVisualizerOverride(..) => None,
+                Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset.min(*duration);
@@ -1327,9 +1337,9 @@ impl Player {
                 dragging,
                 hovered,
                 need_play_on_focus,
-                shader,
-                shader_overrides,
-                selecting_shader,
+                visualizer_effect,
+                visualizer_overrides,
+                selecting_visualizer,
                 ..
             } => match event {
                 Event::SetPause(flag) => {
@@ -1359,35 +1369,35 @@ impl Player {
                     }
                     None
                 }
-                Event::SetShaderOverride(next) => match next {
+                Event::SetVisualizerOverride(next) => match next {
                     None => {
-                        if let Some(first) = shader_overrides.first().cloned() {
-                            *shader = Some(first);
+                        if let Some(first) = visualizer_overrides.first().cloned() {
+                            *visualizer_effect = Some(first);
                         }
-                        shader_overrides.clear();
-                        Some(Update::ShaderOverrideCleared)
+                        visualizer_overrides.clear();
+                        Some(Update::VisualizerOverrideCleared)
                     }
                     Some(target) => {
-                        if let Some(pos) = shader_overrides.iter().position(|s| s == &target) {
-                            let removed = shader_overrides.remove(pos);
-                            if shader_overrides.is_empty() {
-                                *shader = Some(removed);
-                                Some(Update::ShaderOverrideCleared)
+                        if let Some(pos) = visualizer_overrides.iter().position(|e| e == &target) {
+                            let removed = visualizer_overrides.remove(pos);
+                            if visualizer_overrides.is_empty() {
+                                *visualizer_effect = Some(removed);
+                                Some(Update::VisualizerOverrideCleared)
                             } else {
                                 None
                             }
                         } else {
-                            shader_overrides.push(target);
+                            visualizer_overrides.push(target);
                             None
                         }
                     }
                 },
-                Event::MoveShaderOverride(index, direction) => {
-                    shader_overrides.swap(index, direction.shift(index));
+                Event::MoveVisualizerOverride(index, direction) => {
+                    visualizer_overrides.swap(index, direction.shift(index));
                     None
                 }
-                Event::ShowShaderMenu(show) => {
-                    *selecting_shader = show.unwrap_or(!*selecting_shader);
+                Event::ShowVisualizerMenu(show) => {
+                    *selecting_visualizer = show.unwrap_or(!*selecting_visualizer);
                     None
                 }
                 Event::Seek(offset) => {
@@ -1477,9 +1487,9 @@ impl Player {
                     }
                     None
                 }
-                Event::SetShaderOverride(_) => None,
-                Event::MoveShaderOverride(..) => None,
-                Event::ShowShaderMenu(_) => None,
+                Event::SetVisualizerOverride(_) => None,
+                Event::MoveVisualizerOverride(..) => None,
+                Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
                     *dragging = true;
                     *position = offset;
@@ -1555,10 +1565,10 @@ impl Player {
         spacing: u32,
         theme: &style::Theme,
         vis_theme: Option<config::Theme>,
-        custom_shaders: &CustomShaders,
+        custom_visualizers: &CustomVisualizers,
     ) -> Element {
         let theme = *theme;
-        let custom_shaders = custom_shaders.clone();
+        let custom_visualizers = custom_visualizers.clone();
         Responsive::new(move |viewport| {
             mouse_area(self.view_inner(
                 grid_id,
@@ -1572,7 +1582,7 @@ impl Player {
                 viewport,
                 &theme,
                 vis_theme,
-                &custom_shaders,
+                &custom_visualizers,
             ))
             .on_enter(if obscured {
                 Message::Ignore
@@ -1621,7 +1631,7 @@ impl Player {
         viewport: iced::Size,
         theme: &style::Theme,
         vis_theme: Option<config::Theme>,
-        custom_shaders: &CustomShaders,
+        custom_visualizers: &CustomVisualizers,
     ) -> Element {
         match self {
             Self::Idle { hovered } => {
@@ -2188,9 +2198,9 @@ impl Player {
                 dragging,
                 hovered,
                 spectrum,
-                shader,
-                shader_overrides,
-                selecting_shader,
+                visualizer_effect,
+                visualizer_overrides,
+                selecting_visualizer,
                 visualizer_time,
                 visualizer_dt,
                 ..
@@ -2198,7 +2208,7 @@ impl Player {
                 let overlay = self.overlay(
                     viewport,
                     obscured,
-                    *hovered || selected || *dragging || *selecting_shader,
+                    *hovered || selected || *dragging || *selecting_visualizer,
                 );
 
                 let controls_background = overlay.show.then_some(
@@ -2207,68 +2217,61 @@ impl Player {
                         .class(style::Container::ModalBackground),
                 );
 
-                let active_shaders: Vec<&Shader> = if !shader_overrides.is_empty() {
-                    shader_overrides.iter().collect()
+                let active_effects: Vec<&VisualizerEffect> = if !visualizer_overrides.is_empty() {
+                    visualizer_overrides.iter().collect()
                 } else {
-                    shader.iter().collect()
+                    visualizer_effect.iter().collect()
                 };
 
-                let shader_tooltip = format!(
-                    "{} {}",
-                    lang::field(&lang::thing::shader()),
-                    if active_shaders.is_empty() {
-                        lang::state::off()
-                    } else {
-                        active_shaders
-                            .iter()
-                            .map(|s| custom_shaders.display_name_tagged(s))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    }
-                );
-
-                let shader_menu =
+                let visualizer_menu =
                     {
                         let mut items = Column::new().spacing(2).padding(4);
 
                         items = items.push(
                             button::bare(lang::action::reset())
                                 .width(Length::Fill)
-                                .on_press_maybe((!shader_overrides.is_empty()).then(|| Message::Player {
+                                .on_press_maybe((!visualizer_overrides.is_empty()).then(|| Message::Player {
                                     grid_id,
                                     player_id,
-                                    event: Event::SetShaderOverride(None),
+                                    event: Event::SetVisualizerOverride(None),
                                 }))
                                 .padding([4, 8]),
                         );
 
-                        let make_checkbox = |label: String, checked: bool, shader: Shader| {
+                        let make_checkbox = |label: String, checked: bool, effect: VisualizerEffect| {
                             checkbox(label, checked, move |_| Message::Player {
                                 grid_id,
                                 player_id,
-                                event: Event::SetShaderOverride(Some(shader.clone())),
+                                event: Event::SetVisualizerOverride(Some(effect.clone())),
                             })
                             .size(16)
                             .width(Length::Fill)
                         };
 
-                        let unselected_builtin: Vec<_> =
-                            Shader::ALL.iter().filter(|s| !shader_overrides.contains(s)).collect();
-                        let unselected_custom: Vec<_> = custom_shaders
-                            .shaders()
+                        let unselected_builtin: Vec<_> = VisualizerEffect::ALL
+                            .iter()
+                            .filter(|e| !visualizer_overrides.contains(e))
+                            .collect();
+                        let unselected_custom: Vec<_> = custom_visualizers
+                            .effects()
                             .into_iter()
-                            .filter(|s| !shader_overrides.contains(s))
+                            .filter(|e| !visualizer_overrides.contains(e))
                             .collect();
 
                         let mut has_section = false;
 
-                        if !shader_overrides.is_empty() {
-                            let can_reorder = shader_overrides.len() > 1;
-                            for (index, s) in shader_overrides.iter().enumerate() {
-                                let mut row = Row::new()
-                                    .spacing(4)
-                                    .align_y(alignment::Vertical::Center)
-                                    .push(make_checkbox(custom_shaders.display_name_tagged(s), true, s.clone()));
+                        if !visualizer_overrides.is_empty() {
+                            let can_reorder = visualizer_overrides.len() > 1;
+                            for (index, e) in visualizer_overrides.iter().enumerate() {
+                                let mut row =
+                                    Row::new()
+                                        .spacing(4)
+                                        .align_y(alignment::Vertical::Center)
+                                        .push(make_checkbox(
+                                            custom_visualizers.display_name_tagged(e),
+                                            true,
+                                            e.clone(),
+                                        ));
 
                                 if can_reorder {
                                     row = row
@@ -2276,14 +2279,14 @@ impl Player {
                                             || Message::Player {
                                                 grid_id,
                                                 player_id,
-                                                event: Event::MoveShaderOverride(index, EditDirection::Up),
+                                                event: Event::MoveVisualizerOverride(index, EditDirection::Up),
                                             },
                                         )))
                                         .push(button::mini_icon(Icon::ArrowDownward).on_press_maybe(
-                                            (index + 1 < shader_overrides.len()).then(|| Message::Player {
+                                            (index + 1 < visualizer_overrides.len()).then(|| Message::Player {
                                                 grid_id,
                                                 player_id,
-                                                event: Event::MoveShaderOverride(index, EditDirection::Down),
+                                                event: Event::MoveVisualizerOverride(index, EditDirection::Down),
                                             }),
                                         ));
                                 }
@@ -2297,9 +2300,9 @@ impl Player {
                             if has_section {
                                 items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
                             }
-                            for s in unselected_builtin {
+                            for e in unselected_builtin {
                                 items = items.push(
-                                    Container::new(make_checkbox(custom_shaders.display_name(s), false, s.clone()))
+                                    Container::new(make_checkbox(custom_visualizers.display_name(e), false, e.clone()))
                                         .padding([2, 8]),
                                 );
                             }
@@ -2310,9 +2313,9 @@ impl Player {
                             if has_section {
                                 items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
                             }
-                            for s in unselected_custom {
+                            for e in unselected_custom {
                                 items = items.push(
-                                    Container::new(make_checkbox(custom_shaders.display_name(&s), false, s))
+                                    Container::new(make_checkbox(custom_visualizers.display_name(&e), false, e))
                                         .padding([2, 8]),
                                 );
                             }
@@ -2323,19 +2326,19 @@ impl Player {
                                 .on_press(Message::Player {
                                     grid_id,
                                     player_id,
-                                    event: Event::ShowShaderMenu(None),
+                                    event: Event::ShowVisualizerMenu(None),
                                 })
-                                .tooltip(shader_tooltip),
+                                .tooltip(lang::thing::visualizer()),
                             Container::new(Scrollable::new(items))
                                 .width(Length::Fixed(300.0))
                                 .max_height(260.0)
                                 .class(style::Container::Tooltip),
-                            *selecting_shader,
+                            *selecting_visualizer,
                         )
                         .on_dismiss(Message::Player {
                             grid_id,
                             player_id,
-                            event: Event::ShowShaderMenu(Some(false)),
+                            event: Event::ShowVisualizerMenu(Some(false)),
                         })
                     };
 
@@ -2350,7 +2353,7 @@ impl Player {
                                     })
                                     .tooltip(media.path().render()),
                             )
-                            .push(shader_menu)
+                            .push(visualizer_menu)
                             .push(space::horizontal())
                             .push(
                                 button::icon(Icon::Refresh)
@@ -2468,7 +2471,7 @@ impl Player {
                     position_secs.clamp(0.0, duration_secs) as f32
                 };
 
-                let body: Option<Container> = match active_shaders.as_slice() {
+                let body: Option<Container> = match active_effects.as_slice() {
                     [] => (!overlay.show).then_some(
                         Container::new(Icon::Music.max_control())
                             .align_x(Alignment::Center)
@@ -2476,10 +2479,10 @@ impl Player {
                             .width(Length::Fill)
                             .height(Length::Fill),
                     ),
-                    [active_shader] => Some(
+                    [active_effect] => Some(
                         Container::new(audio::visualizer::new(
-                            (*active_shader).clone(),
-                            custom_shaders,
+                            (*active_effect).clone(),
+                            custom_visualizers,
                             spectrum,
                             *visualizer_time,
                             *visualizer_dt,
@@ -2493,13 +2496,13 @@ impl Player {
                         .width(Length::Fill)
                         .height(Length::Fill),
                     ),
-                    shaders => {
-                        let items = shaders
+                    effects => {
+                        let items = effects
                             .iter()
-                            .map(|active_shader| {
+                            .map(|active_effect| {
                                 Container::new(audio::visualizer::new(
-                                    (*active_shader).clone(),
-                                    custom_shaders,
+                                    (*active_effect).clone(),
+                                    custom_visualizers,
                                     spectrum,
                                     *visualizer_time,
                                     *visualizer_dt,

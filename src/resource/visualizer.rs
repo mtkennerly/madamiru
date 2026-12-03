@@ -3,14 +3,14 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use crate::{
     lang,
     prelude::{StrictPath, app_dir},
-    resource::config::Shader,
+    resource::config::VisualizerEffect,
 };
 
 const DIRECTIVE_PREFIX: &str = "// @vis";
 const DEFAULT_PARTICLE_COUNT: u32 = 200_000;
 const MAX_PARTICLE_COUNT: u32 = 500_000;
 
-/// Parsed `// @vis` header directives for a visualizer shader.
+/// Parsed `// @vis` header directives for a WGSL visualizer shader.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub display_name: Option<String>,
@@ -71,21 +71,21 @@ impl Metadata {
 }
 
 #[derive(Clone, Debug)]
-struct CustomShader {
+struct CustomVisualizer {
     metadata: Metadata,
     source: Arc<str>,
 }
 
-/// Registry of user-supplied `.wgsl` shaders loaded from `<config_dir>/shaders/`.
+/// Registry of user-supplied visualizers loaded from `<config_dir>/visualizers/`.
 #[derive(Clone, Debug, Default)]
-pub struct CustomShaders {
-    entries: Arc<BTreeMap<String, CustomShader>>,
+pub struct CustomVisualizers {
+    entries: Arc<BTreeMap<String, CustomVisualizer>>,
     generation: u64,
 }
 
-impl CustomShaders {
+impl CustomVisualizers {
     pub fn dir() -> StrictPath {
-        app_dir().joined("shaders")
+        app_dir().joined("visualizers")
     }
 
     pub fn load() -> Self {
@@ -127,20 +127,23 @@ impl CustomShaders {
                                 let metadata = Metadata::parse(&source);
                                 found.insert(
                                     id.to_string(),
-                                    CustomShader {
+                                    CustomVisualizer {
                                         metadata,
                                         source: Arc::<str>::from(source),
                                     },
                                 );
                             }
                             Err(e) => {
-                                log::warn!("Unable to read custom shader '{}': {e}", path.display());
+                                log::warn!("Unable to read custom visualizer '{}': {e}", path.display());
                             }
                         }
                     }
                 }
                 Err(e) => {
-                    log::warn!("Unable to read custom shaders directory '{}': {e}", std_dir.display());
+                    log::warn!(
+                        "Unable to read custom visualizers directory '{}': {e}",
+                        std_dir.display()
+                    );
                 }
             }
         }
@@ -166,9 +169,9 @@ impl CustomShaders {
     }
 
     /// Plain display name (uses `// @vis name:` if present, otherwise the file stem).
-    pub fn display_name(&self, shader: &Shader) -> String {
-        match shader {
-            Shader::Custom(id) => self
+    pub fn display_name(&self, effect: &VisualizerEffect) -> String {
+        match effect {
+            VisualizerEffect::Custom(id) => self
                 .entries
                 .get(id)
                 .and_then(|entry| entry.metadata.display_name.clone())
@@ -184,24 +187,24 @@ impl CustomShaders {
         }
     }
 
-    /// Display name with a `(Custom)` tag for flat lists and tooltips.
-    pub fn display_name_tagged(&self, shader: &Shader) -> String {
-        match shader {
-            Shader::Custom(_) => format!("{} ({})", self.display_name(shader), lang::state::custom()),
+    /// Display name with a `(Custom)` tag for flat lists.
+    pub fn display_name_tagged(&self, effect: &VisualizerEffect) -> String {
+        match effect {
+            VisualizerEffect::Custom(_) => format!("{} ({})", self.display_name(effect), lang::state::custom()),
             builtin => builtin.to_string(),
         }
     }
 
-    pub fn shaders(&self) -> Vec<Shader> {
-        self.entries.keys().cloned().map(Shader::Custom).collect()
+    pub fn effects(&self) -> Vec<VisualizerEffect> {
+        self.entries.keys().cloned().map(VisualizerEffect::Custom).collect()
     }
 
-    /// All built-in shaders followed by all loaded custom shaders.
-    pub fn all_shaders(&self) -> Vec<Shader> {
-        Shader::ALL
+    /// All built-in and loaded custom visualizer effects.
+    pub fn all_effects(&self) -> Vec<VisualizerEffect> {
+        VisualizerEffect::ALL
             .iter()
             .cloned()
-            .chain(self.entries.keys().cloned().map(Shader::Custom))
+            .chain(self.entries.keys().cloned().map(VisualizerEffect::Custom))
             .collect()
     }
 }

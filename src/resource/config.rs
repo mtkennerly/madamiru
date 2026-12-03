@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, num::NonZeroUsize};
 use crate::{
     lang::{self, Language},
     prelude::{Error, StrictPath, app_dir},
-    resource::{ResourceFile, SaveableResourceFile, shader::CustomShaders},
+    resource::{ResourceFile, SaveableResourceFile, visualizer::CustomVisualizers},
 };
 
 #[derive(Debug, Clone)]
@@ -21,7 +21,7 @@ pub enum Event {
     GridPadding(u8),
     GroupPadding(u8),
     VisualizerMode(VisualizerMode),
-    VisualizerShaderEnabled(Shader, bool),
+    VisualizerEffectEnabled(VisualizerEffect, bool),
     VisualizerTheme(Option<Theme>),
 }
 
@@ -201,58 +201,63 @@ impl Default for Playback {
 #[serde(default)]
 pub struct Visualizer {
     pub mode: VisualizerMode,
-    pub disabled_shaders: BTreeSet<Shader>,
+    pub disabled: BTreeSet<VisualizerEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<Theme>,
 }
 
 impl Visualizer {
-    pub fn is_shader_enabled(&self, shader: &Shader) -> bool {
-        !self.disabled_shaders.contains(shader)
+    pub fn is_effect_enabled(&self, effect: &VisualizerEffect) -> bool {
+        !self.disabled.contains(effect)
     }
 
-    fn is_shader_available(shader: &Shader, custom: &CustomShaders) -> bool {
-        match shader {
-            Shader::Custom(name) => custom.contains(name),
+    fn is_effect_available(effect: &VisualizerEffect, custom: &CustomVisualizers) -> bool {
+        match effect {
+            VisualizerEffect::Custom(name) => custom.contains(name),
             _ => true,
         }
     }
 
-    /// Returns all enabled, currently available shaders (built-ins + loaded custom shaders).
-    pub fn enabled_shaders(&self, custom: &CustomShaders) -> Vec<Shader> {
+    /// Returns all enabled, currently available visualizer effects (built-ins + loaded custom visualizers).
+    pub fn enabled_effects(&self, custom: &CustomVisualizers) -> Vec<VisualizerEffect> {
         custom
-            .all_shaders()
+            .all_effects()
             .into_iter()
-            .filter(|s| self.is_shader_enabled(s))
+            .filter(|e| self.is_effect_enabled(e))
             .collect()
     }
 
-    /// Picks a shader for a player or track based on the resolved mode.
-    pub fn pick_shader(&self, mode: &VisualizerMode, seed: f32, custom: &CustomShaders) -> Option<Shader> {
+    /// Picks a visualizer effect for a player or track based on the resolved mode.
+    pub fn pick_effect(
+        &self,
+        mode: &VisualizerMode,
+        seed: f32,
+        custom: &CustomVisualizers,
+    ) -> Option<VisualizerEffect> {
         match mode {
             VisualizerMode::Off => None,
-            VisualizerMode::Fixed(fixed) => Self::is_shader_available(fixed, custom).then(|| fixed.clone()),
+            VisualizerMode::Fixed(fixed) => Self::is_effect_available(fixed, custom).then(|| fixed.clone()),
             VisualizerMode::Random => self.pick_random(custom),
             VisualizerMode::Deterministic => self.pick_deterministic(seed, custom),
         }
     }
 
-    /// Reconciles an existing player's shader after settings or custom shaders change.
-    /// Keeps the current shader when it is still valid and enabled under random mode,
+    /// Reconciles an existing player's visualizer effect after settings or custom visualizers change.
+    /// Keeps the current effect when it is still valid and enabled under random mode,
     /// and switches immediately if it was disabled, removed, or the mode changed.
-    pub fn reconcile_shader(
+    pub fn reconcile_effect(
         &self,
         mode: &VisualizerMode,
         seed: f32,
-        current: Option<&Shader>,
-        custom: &CustomShaders,
-    ) -> Option<Shader> {
+        current: Option<&VisualizerEffect>,
+        custom: &CustomVisualizers,
+    ) -> Option<VisualizerEffect> {
         match mode {
             VisualizerMode::Off => None,
-            VisualizerMode::Fixed(fixed) => Self::is_shader_available(fixed, custom).then(|| fixed.clone()),
+            VisualizerMode::Fixed(fixed) => Self::is_effect_available(fixed, custom).then(|| fixed.clone()),
             VisualizerMode::Random => match current {
-                Some(shader) if Self::is_shader_available(shader, custom) && self.is_shader_enabled(shader) => {
-                    Some(shader.clone())
+                Some(effect) if Self::is_effect_available(effect, custom) && self.is_effect_enabled(effect) => {
+                    Some(effect.clone())
                 }
                 _ => self.pick_random(custom),
             },
@@ -260,9 +265,9 @@ impl Visualizer {
         }
     }
 
-    fn pick_random(&self, custom: &CustomShaders) -> Option<Shader> {
+    fn pick_random(&self, custom: &CustomVisualizers) -> Option<VisualizerEffect> {
         use rand::RngExt;
-        let pool = self.enabled_shaders(custom);
+        let pool = self.enabled_effects(custom);
         if pool.is_empty() {
             return None;
         }
@@ -270,8 +275,8 @@ impl Visualizer {
         Some(pool[idx].clone())
     }
 
-    fn pick_deterministic(&self, seed: f32, custom: &CustomShaders) -> Option<Shader> {
-        let pool = self.enabled_shaders(custom);
+    fn pick_deterministic(&self, seed: f32, custom: &CustomVisualizers) -> Option<VisualizerEffect> {
+        let pool = self.enabled_effects(custom);
         if pool.is_empty() {
             return None;
         }
@@ -280,7 +285,7 @@ impl Visualizer {
     }
 }
 
-/// An individual audio visualizer shader.
+/// An individual audio visualizer effect.
 #[derive(
     Clone,
     Debug,
@@ -295,7 +300,7 @@ impl Visualizer {
     schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum Shader {
+pub enum VisualizerEffect {
     ChladniPlate,
     ChromagramAstrolabe,
     LiquidMarbling,
@@ -306,11 +311,11 @@ pub enum Shader {
     ShimmerLattice,
     TectonicMosaic,
     WavePool,
-    /// User-supplied shader identified by its filename including extension (e.g. `my_shader.wgsl`).
+    /// User-supplied visualizer identified by its filename including extension (e.g. `my_shader.wgsl`).
     Custom(String),
 }
 
-impl Shader {
+impl VisualizerEffect {
     pub const ALL: &'static [Self] = &[
         Self::ChladniPlate,
         Self::ChromagramAstrolabe,
@@ -343,29 +348,29 @@ impl Shader {
     }
 }
 
-impl ToString for Shader {
+impl ToString for VisualizerEffect {
     fn to_string(&self) -> String {
         match self {
-            Self::ChladniPlate => lang::thing::shader::chladni_plate(),
-            Self::ChromagramAstrolabe => lang::thing::shader::chromagram_astrolabe(),
-            Self::LiquidMarbling => lang::thing::shader::liquid_marbling(),
-            Self::PhosphorVectorscope => lang::thing::shader::phosphor_vectorscope(),
-            Self::PillarSpectrum => lang::thing::shader::pillar_spectrum(),
-            Self::RidgelineTerrain => lang::thing::shader::ridgeline_terrain(),
-            Self::ShimmerLattice => lang::thing::shader::shimmer_lattice(),
-            Self::TectonicMosaic => lang::thing::shader::tectonic_mosaic(),
-            Self::WavePool => lang::thing::shader::wave_pool(),
+            Self::ChladniPlate => lang::thing::visualizer::chladni_plate(),
+            Self::ChromagramAstrolabe => lang::thing::visualizer::chromagram_astrolabe(),
+            Self::LiquidMarbling => lang::thing::visualizer::liquid_marbling(),
+            Self::PhosphorVectorscope => lang::thing::visualizer::phosphor_vectorscope(),
+            Self::PillarSpectrum => lang::thing::visualizer::pillar_spectrum(),
+            Self::RidgelineTerrain => lang::thing::visualizer::ridgeline_terrain(),
+            Self::ShimmerLattice => lang::thing::visualizer::shimmer_lattice(),
+            Self::TectonicMosaic => lang::thing::visualizer::tectonic_mosaic(),
+            Self::WavePool => lang::thing::visualizer::wave_pool(),
             Self::Custom(name) => name.to_string(),
         }
     }
 }
 
-/// How the visualizer chooses which shader to run.
+/// How the visualizer chooses which effect to run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualizerMode {
     Off,
-    Fixed(Shader),
+    Fixed(VisualizerEffect),
     #[default]
     Random,
     Deterministic,
@@ -374,14 +379,14 @@ pub enum VisualizerMode {
 impl VisualizerMode {
     pub const ALL: &'static [Self] = &[
         Self::Off,
-        Self::Fixed(Shader::PhosphorVectorscope),
+        Self::Fixed(VisualizerEffect::PhosphorVectorscope),
         Self::Random,
         Self::Deterministic,
     ];
 
     pub fn normalized(&self) -> Self {
         match self {
-            Self::Fixed(_) => Self::Fixed(Shader::default()),
+            Self::Fixed(_) => Self::Fixed(VisualizerEffect::default()),
             other => other.clone(),
         }
     }
@@ -430,7 +435,7 @@ mod tests {
                   visualizer:
                     mode:
                       fixed: pillar_spectrum
-                    disabled_shaders:
+                    disabled:
                       - liquid_marbling
                       - custom: my_shader.wgsl
                     theme: dark
@@ -460,10 +465,10 @@ mod tests {
                     pause_on_unfocus: true,
                     synchronized: true,
                     visualizer: Visualizer {
-                        mode: VisualizerMode::Fixed(Shader::PillarSpectrum),
-                        disabled_shaders: BTreeSet::from([
-                            Shader::LiquidMarbling,
-                            Shader::Custom("my_shader.wgsl".to_string()),
+                        mode: VisualizerMode::Fixed(VisualizerEffect::PillarSpectrum),
+                        disabled: BTreeSet::from([
+                            VisualizerEffect::LiquidMarbling,
+                            VisualizerEffect::Custom("my_shader.wgsl".to_string()),
                         ]),
                         theme: Some(Theme::Dark),
                     },
@@ -498,7 +503,7 @@ playback:
   synchronized: false
   visualizer:
     mode: random
-    disabled_shaders: []
+    disabled: []
 "#
             .trim(),
             serde_yaml::to_string(&Config::default()).unwrap().trim(),

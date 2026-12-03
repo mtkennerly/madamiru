@@ -307,7 +307,7 @@ mod tests {
                     orientation: Orientation::Vertical,
                     orientation_limit: OrientationLimit::Fixed(NonZeroUsize::new(2).unwrap()),
                     visualizer: VisualizerOverride {
-                        mode: Some(config::VisualizerMode::Fixed(config::Shader::LiquidMarbling)),
+                        mode: Some(config::VisualizerMode::Fixed(config::VisualizerEffect::LiquidMarbling)),
                         theme: Some(config::Theme::Dark),
                     },
                 })

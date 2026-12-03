@@ -10,14 +10,14 @@ use crate::{
     gui::{common::Message, style::Theme},
     resource::{
         self,
-        config::{self, Shader},
-        shader::CustomShaders,
+        config::{self, VisualizerEffect},
+        visualizer::CustomVisualizers,
     },
 };
 
-const BLIT: &str = include_str!("../../../../shaders/common/blit.wgsl");
-const SHADER_HEADER: &str = include_str!("../../../../shaders/common/header.wgsl");
-const PARTICLE_HEADER: &str = include_str!("../../../../shaders/common/particle.wgsl");
+const BLIT: &str = include_str!("../../../../visualizers/common/blit.wgsl");
+const SHADER_HEADER: &str = include_str!("../../../../visualizers/common/header.wgsl");
+const PARTICLE_HEADER: &str = include_str!("../../../../visualizers/common/particle.wgsl");
 const PARTICLE_WORKGROUP_SIZE: u32 = 64;
 const PARTICLE_STRIDE_BYTES: u64 = 48; // VisParticle: pos(vec2) + vel(vec2) + color(vec4) + state(vec4)
 const FEEDBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -27,22 +27,24 @@ const WAVEFORM_LEN: usize = 256;
 const REQUIRED_FRAGMENT_STORAGE_BUFFERS: u32 = 1;
 const REQUIRED_PARTICLE_STORAGE_BUFFERS: u32 = 2;
 
-fn shader_source_body(shader: &Shader) -> Option<&'static str> {
-    match shader {
-        Shader::ChladniPlate => Some(include_str!("../../../../shaders/visualizers/chladni_plate.wgsl")),
-        Shader::ChromagramAstrolabe => Some(include_str!(
-            "../../../../shaders/visualizers/chromagram_astrolabe.wgsl"
+fn shader_source_body(effect: &VisualizerEffect) -> Option<&'static str> {
+    match effect {
+        VisualizerEffect::ChladniPlate => Some(include_str!("../../../../visualizers/effects/chladni_plate.wgsl")),
+        VisualizerEffect::ChromagramAstrolabe => Some(include_str!(
+            "../../../../visualizers/effects/chromagram_astrolabe.wgsl"
         )),
-        Shader::LiquidMarbling => Some(include_str!("../../../../shaders/visualizers/liquid_marbling.wgsl")),
-        Shader::PhosphorVectorscope => Some(include_str!(
-            "../../../../shaders/visualizers/phosphor_vectorscope.wgsl"
+        VisualizerEffect::LiquidMarbling => Some(include_str!("../../../../visualizers/effects/liquid_marbling.wgsl")),
+        VisualizerEffect::PhosphorVectorscope => Some(include_str!(
+            "../../../../visualizers/effects/phosphor_vectorscope.wgsl"
         )),
-        Shader::PillarSpectrum => Some(include_str!("../../../../shaders/visualizers/pillar_spectrum.wgsl")),
-        Shader::RidgelineTerrain => Some(include_str!("../../../../shaders/visualizers/ridgeline_terrain.wgsl")),
-        Shader::ShimmerLattice => Some(include_str!("../../../../shaders/visualizers/shimmer_lattice.wgsl")),
-        Shader::TectonicMosaic => Some(include_str!("../../../../shaders/visualizers/tectonic_mosaic.wgsl")),
-        Shader::WavePool => Some(include_str!("../../../../shaders/visualizers/wave_pool.wgsl")),
-        Shader::Custom(_) => None,
+        VisualizerEffect::PillarSpectrum => Some(include_str!("../../../../visualizers/effects/pillar_spectrum.wgsl")),
+        VisualizerEffect::RidgelineTerrain => {
+            Some(include_str!("../../../../visualizers/effects/ridgeline_terrain.wgsl"))
+        }
+        VisualizerEffect::ShimmerLattice => Some(include_str!("../../../../visualizers/effects/shimmer_lattice.wgsl")),
+        VisualizerEffect::TectonicMosaic => Some(include_str!("../../../../visualizers/effects/tectonic_mosaic.wgsl")),
+        VisualizerEffect::WavePool => Some(include_str!("../../../../visualizers/effects/wave_pool.wgsl")),
+        VisualizerEffect::Custom(_) => None,
     }
 }
 
@@ -109,7 +111,7 @@ const _: () = assert!(std::mem::size_of::<AudioData>() == 37_168);
 
 #[derive(Debug)]
 pub struct Visualizer {
-    shader: Shader,
+    effect: VisualizerEffect,
     custom_source: Option<Arc<str>>,
     custom_generation: u64,
     spectrum: Spectrum,
@@ -128,8 +130,8 @@ pub struct Visualizer {
 impl Visualizer {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        shader: Shader,
-        custom_shaders: &CustomShaders,
+        effect: VisualizerEffect,
+        custom_visualizers: &CustomVisualizers,
         spectrum: &Spectrum,
         time: f32,
         dt: f32,
@@ -141,15 +143,15 @@ impl Visualizer {
         vis_theme: Option<config::Theme>,
     ) -> Self {
         let colors = theme.visualizer_colors(vis_theme);
-        let custom_source = match &shader {
-            Shader::Custom(name) => custom_shaders.get(name),
+        let custom_source = match &effect {
+            VisualizerEffect::Custom(name) => custom_visualizers.get(name),
             _ => None,
         };
 
         Self {
-            shader,
+            effect,
             custom_source,
-            custom_generation: custom_shaders.generation(),
+            custom_generation: custom_visualizers.generation(),
             spectrum: spectrum.clone(),
             time,
             dt,
@@ -168,7 +170,7 @@ impl Visualizer {
 #[derive(Debug)]
 pub struct VisualizerPrimitive {
     id: u64,
-    shader: Shader,
+    effect: VisualizerEffect,
     custom_source: Option<Arc<str>>,
     custom_generation: u64,
     audio: Box<AudioData>,
@@ -213,7 +215,7 @@ impl<Message> shader::Program<Message> for Visualizer {
 
         VisualizerPrimitive {
             id: self.spectrum.id(),
-            shader: self.shader.clone(),
+            effect: self.effect.clone(),
             custom_source: self.custom_source.clone(),
             custom_generation: self.custom_generation,
             audio,
@@ -329,10 +331,10 @@ impl shader::Primitive for VisualizerPrimitive {
         let physical_height = (bounds.height * viewport.scale_factor()).round().max(1.0) as u32;
 
         if pipeline.custom_generation != self.custom_generation {
-            pipeline.shaders.retain(|shader, _| !shader.is_custom());
+            pipeline.shaders.retain(|effect, _| !effect.is_custom());
             pipeline.custom_generation = self.custom_generation;
             for inst in pipeline.instances.values_mut() {
-                if inst.last_shader.as_ref().is_some_and(Shader::is_custom) {
+                if inst.last_effect.as_ref().is_some_and(VisualizerEffect::is_custom) {
                     inst.frame_counter = 0;
                     inst.particle_needs_clear = true;
                     inst.needs_redraw = true;
@@ -340,8 +342,8 @@ impl shader::Primitive for VisualizerPrimitive {
             }
         }
 
-        pipeline.ensure_shader_compiled(&self.shader, self.custom_source.as_deref(), device);
-        let Some(compiled) = pipeline.shaders.get(&self.shader).and_then(Option::as_ref) else {
+        pipeline.ensure_shader_compiled(&self.effect, self.custom_source.as_deref(), device);
+        let Some(compiled) = pipeline.shaders.get(&self.effect).and_then(Option::as_ref) else {
             return;
         };
         let user_pipeline = compiled.user_pipeline.clone();
@@ -360,7 +362,7 @@ impl shader::Primitive for VisualizerPrimitive {
         let particle_layout = pipeline.particle_bind_group_layout.clone();
         let sampler = pipeline.sampler.clone();
 
-        let instance = pipeline.get_or_create_instance(self.id, &self.shader, device, physical_width, physical_height);
+        let instance = pipeline.get_or_create_instance(self.id, &self.effect, device, physical_width, physical_height);
 
         // Lazily allocate or resize particle buffer when using a particle shader.
         if let Some(count) = particle_count
@@ -464,7 +466,7 @@ impl shader::Primitive for VisualizerPrimitive {
             instance.needs_redraw = true;
         }
 
-        // Redraw immediately if the shader or theme changed while paused.
+        // Redraw immediately if the effect or theme changed while paused.
         let current_theme = (
             self.uniforms.theme_bg,
             self.uniforms.theme_fg,
@@ -475,8 +477,8 @@ impl shader::Primitive for VisualizerPrimitive {
             instance.last_theme = current_theme;
             instance.needs_redraw = true;
         }
-        if instance.last_shader.as_ref() != Some(&self.shader) {
-            instance.last_shader = Some(self.shader.clone());
+        if instance.last_effect.as_ref() != Some(&self.effect) {
+            instance.last_effect = Some(self.effect.clone());
             instance.frame_counter = 0;
             instance.particle_needs_clear = true;
             instance.needs_redraw = true;
@@ -579,10 +581,10 @@ impl shader::Primitive for VisualizerPrimitive {
     }
 
     fn draw(&self, pipeline: &Self::Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
-        if !matches!(pipeline.shaders.get(&self.shader), Some(Some(_))) {
+        if !matches!(pipeline.shaders.get(&self.effect), Some(Some(_))) {
             return false;
         }
-        let Some(instance) = pipeline.instances.get(&(self.id, self.shader.clone())) else {
+        let Some(instance) = pipeline.instances.get(&(self.id, self.effect.clone())) else {
             return false;
         };
 
@@ -604,7 +606,7 @@ pub struct InstanceBuffers {
     front: usize,
     needs_redraw: bool,
     last_theme: ([f32; 4], [f32; 4], [f32; 4], u32),
-    last_shader: Option<Shader>,
+    last_effect: Option<VisualizerEffect>,
     frame_counter: u32,
     particle_buffer: Option<wgpu::Buffer>,
     particle_bind_group: Option<wgpu::BindGroup>,
@@ -613,7 +615,7 @@ pub struct InstanceBuffers {
 }
 
 pub struct VisualizerPipeline {
-    shaders: HashMap<Shader, Option<CompiledShader>>,
+    shaders: HashMap<VisualizerEffect, Option<CompiledShader>>,
     blit_pipeline: wgpu::RenderPipeline,
     fragment_bind_group_layout: Option<wgpu::BindGroupLayout>,
     blit_bind_group_layout: wgpu::BindGroupLayout,
@@ -621,32 +623,37 @@ pub struct VisualizerPipeline {
     max_compute_workgroups_per_dimension: u32,
     max_storage_buffer_binding_size: u64,
     sampler: wgpu::Sampler,
-    instances: HashMap<(u64, Shader), InstanceBuffers>,
+    instances: HashMap<(u64, VisualizerEffect), InstanceBuffers>,
     custom_generation: u64,
 }
 
 impl VisualizerPipeline {
-    fn ensure_shader_compiled(&mut self, shader: &Shader, custom_source: Option<&str>, device: &wgpu::Device) {
-        if self.shaders.contains_key(shader) {
+    fn ensure_shader_compiled(
+        &mut self,
+        effect: &VisualizerEffect,
+        custom_source: Option<&str>,
+        device: &wgpu::Device,
+    ) {
+        if self.shaders.contains_key(effect) {
             return;
         }
 
         let Some(fragment_bind_group_layout) = self.fragment_bind_group_layout.as_ref() else {
             log::warn!(
                 "Skipping visualizer shader '{}': GPU does not meet visualizer requirements",
-                shader.label()
+                effect.label()
             );
-            self.shaders.insert(shader.clone(), None);
+            self.shaders.insert(effect.clone(), None);
             return;
         };
 
-        let Some(body) = shader_source_body(shader).or(custom_source) else {
-            log::warn!("Skipping missing custom visualizer shader '{}'", shader.label());
-            self.shaders.insert(shader.clone(), None);
+        let Some(body) = shader_source_body(effect).or(custom_source) else {
+            log::warn!("Skipping missing custom visualizer shader '{}'", effect.label());
+            self.shaders.insert(effect.clone(), None);
             return;
         };
 
-        let metadata = resource::shader::Metadata::parse(body);
+        let metadata = resource::visualizer::Metadata::parse(body);
         let particle_count = metadata.particles;
 
         if let Some(count) = particle_count {
@@ -658,9 +665,9 @@ impl VisualizerPipeline {
             {
                 log::warn!(
                     "Skipping visualizer shader '{}': GPU does not meet particle compute requirements (particles={count}, workgroups={required_workgroups}, bytes={required_bytes})",
-                    shader.label()
+                    effect.label()
                 );
-                self.shaders.insert(shader.clone(), None);
+                self.shaders.insert(effect.clone(), None);
                 return;
             }
         }
@@ -679,7 +686,7 @@ impl VisualizerPipeline {
         device.push_error_scope(wgpu::ErrorFilter::Validation);
 
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(shader.label()),
+            label: Some(effect.label()),
             source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
 
@@ -829,13 +836,13 @@ impl VisualizerPipeline {
 
         if let Some(err) = validation_err.or(internal_err) {
             let formatted = adjust_shader_error_lines(&err.to_string(), header_lines);
-            log::error!("Failed to compile visualizer shader '{}': {formatted}", shader.label());
-            self.shaders.insert(shader.clone(), None);
+            log::error!("Failed to compile visualizer shader '{}': {formatted}", effect.label());
+            self.shaders.insert(effect.clone(), None);
             return;
         }
 
         self.shaders.insert(
-            shader.clone(),
+            effect.clone(),
             Some(CompiledShader {
                 user_pipeline,
                 particle_count,
@@ -849,7 +856,7 @@ impl VisualizerPipeline {
     pub fn get_or_create_instance(
         &mut self,
         id: u64,
-        shader: &Shader,
+        effect: &VisualizerEffect,
         device: &wgpu::Device,
         phys_width: u32,
         phys_height: u32,
@@ -858,7 +865,7 @@ impl VisualizerPipeline {
         let fragment_layout = self.fragment_bind_group_layout.as_ref().unwrap();
         let blit_layout = &self.blit_bind_group_layout;
 
-        self.instances.entry((id, shader.clone())).or_insert_with(|| {
+        self.instances.entry((id, effect.clone())).or_insert_with(|| {
             let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("visualizer uniforms"),
                 size: std::mem::size_of::<Uniforms>() as u64,
@@ -955,7 +962,7 @@ impl VisualizerPipeline {
                 front: 0,
                 needs_redraw: true,
                 last_theme: ([0.0; 4], [0.0; 4], [0.0; 4], 0),
-                last_shader: None,
+                last_effect: None,
                 frame_counter: 0,
                 particle_buffer: None,
                 particle_bind_group: None,
@@ -1149,8 +1156,8 @@ impl shader::Pipeline for VisualizerPipeline {
 
 #[allow(clippy::too_many_arguments)]
 pub fn new(
-    shader_kind: Shader,
-    custom_shaders: &CustomShaders,
+    effect: VisualizerEffect,
+    custom_visualizers: &CustomVisualizers,
     spectrum: &Spectrum,
     time: f32,
     dt: f32,
@@ -1162,8 +1169,8 @@ pub fn new(
     vis_theme: Option<config::Theme>,
 ) -> widget::Shader<Message, Visualizer> {
     let program = Visualizer::new(
-        shader_kind,
-        custom_shaders,
+        effect,
+        custom_visualizers,
         spectrum,
         time,
         dt,
@@ -1241,26 +1248,26 @@ mod tests {
 
     #[test]
     fn builtin_shaders_are_valid() {
-        for shader in Shader::ALL {
-            let body = shader_source_body(shader).unwrap();
-            let meta = resource::shader::Metadata::parse(body);
+        for effect in VisualizerEffect::ALL {
+            let body = shader_source_body(effect).unwrap();
+            let meta = resource::visualizer::Metadata::parse(body);
             let source = if meta.particles.is_some() {
                 format!("{SHADER_HEADER}\n{PARTICLE_HEADER}\n{body}")
             } else {
                 format!("{SHADER_HEADER}\n{body}")
             };
 
-            let module = validate_wgsl(shader.label(), &source);
+            let module = validate_wgsl(effect.label(), &source);
 
             assert!(
                 module.entry_points.iter().any(|ep| ep.name == "vs_main"),
                 "{}: missing vs_main",
-                shader.label()
+                effect.label()
             );
             assert!(
                 module.entry_points.iter().any(|ep| ep.name == "fs_main"),
                 "{}: missing fs_main",
-                shader.label()
+                effect.label()
             );
 
             if meta.particles.is_some() {
@@ -1268,13 +1275,13 @@ mod tests {
                     .entry_points
                     .iter()
                     .find(|ep| ep.name == "sim")
-                    .unwrap_or_else(|| panic!("{}: particle shader missing `sim` entry point", shader.label()));
+                    .unwrap_or_else(|| panic!("{}: particle shader missing `sim` entry point", effect.label()));
 
                 assert_eq!(
                     sim.workgroup_size,
                     [PARTICLE_WORKGROUP_SIZE, 1, 1],
                     "{}: `sim` must use @workgroup_size({PARTICLE_WORKGROUP_SIZE})",
-                    shader.label()
+                    effect.label()
                 );
                 assert!(module.entry_points.iter().any(|ep| ep.name == "vis_particle_vs_main"));
                 assert!(module.entry_points.iter().any(|ep| ep.name == "vis_particle_fs_main"));
@@ -1391,7 +1398,7 @@ mod tests {
                 return vec4<f32>(prev, 1.0);
             }
         "#;
-        let meta = resource::shader::Metadata::parse(body);
+        let meta = resource::visualizer::Metadata::parse(body);
         assert_eq!(meta.particles, Some(1024));
 
         let source = format!("{SHADER_HEADER}\n{PARTICLE_HEADER}\n{body}");

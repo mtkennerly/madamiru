@@ -21,22 +21,20 @@ thing-orientation = Orientation
 thing-path = Path
 thing-playlist = Playlist
 thing-settings = Settings
-thing-shader = Shader
-thing-shaders = Shaders
-thing-shader-chladni-plate = Chladni plate
-thing-shader-chromagram-astrolabe = Chromagram astrolabe
-thing-shader-liquid-marbling = Liquid marbling
-thing-shader-phosphor-vectorscope = Phosphor vectorscope
-thing-shader-pillar-spectrum = Pillar spectrum
-thing-shader-ridgeline-terrain = Ridgeline terrain
-thing-shader-shimmer-lattice = Shimmer lattice
-thing-shader-tectonic-mosaic = Tectonic mosaic
-thing-shader-wave-pool = Wave pool
 # Locations to find media.
 thing-sources = Sources
 # Visual theme for the application.
 thing-theme = Theme
 thing-visualizer = Visualizer
+thing-visualizer-chladni-plate = Chladni plate
+thing-visualizer-chromagram-astrolabe = Chromagram astrolabe
+thing-visualizer-liquid-marbling = Liquid marbling
+thing-visualizer-phosphor-vectorscope = Phosphor vectorscope
+thing-visualizer-pillar-spectrum = Pillar spectrum
+thing-visualizer-ridgeline-terrain = Ridgeline terrain
+thing-visualizer-shimmer-lattice = Shimmer lattice
+thing-visualizer-tectonic-mosaic = Tectonic mosaic
+thing-visualizer-wave-pool = Wave pool
 
 action-add-player = Add player
 action-cancel = Cancel
@@ -52,13 +50,13 @@ action-mute = Mute
 action-open-file = Open file
 action-open-folder = Open folder
 action-open-playlist = Open playlist
-action-open-shader-folder = Open shader folder
+action-open-visualizer-folder = Open visualizer folder
 action-pause = Pause
 # This happens if the user switches to another app or minimizes this app.
 action-pause-when-window-loses-focus = Pause when window loses focus
 action-play = Play
 action-play-for-this-many-seconds = Play for this many seconds
-action-reload-custom-shaders = Reload custom shaders
+action-reload-custom-visualizers = Reload custom visualizers
 action-reset = Reset
 action-save-playlist = Save playlist
 action-save-playlist-as-new-file = Save playlist as new file
@@ -78,6 +76,7 @@ action-unmute = Unmute
 action-view-releases = View releases
 
 state-auto = Auto
+state-built-in = Built-in
 state-custom = Custom
 # This refers to the dark-colored theme.
 state-dark = Dark
