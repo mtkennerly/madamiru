@@ -291,12 +291,6 @@ pub enum Category {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AnimatedImage {
-    Apng,
-    Gif,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Media {
     Image {
         path: StrictPath,
@@ -306,7 +300,6 @@ pub enum Media {
     },
     AnimatedImage {
         path: StrictPath,
-        kind: AnimatedImage,
     },
     #[cfg(feature = "audio")]
     Audio {
@@ -335,7 +328,7 @@ impl Media {
         match self {
             Self::Image { path } => path,
             Self::Svg { path } => path,
-            Self::AnimatedImage { path, .. } => path,
+            Self::AnimatedImage { path } => path,
             #[cfg(feature = "audio")]
             Self::Audio { path } => path,
             #[cfg(feature = "video")]
@@ -405,16 +398,13 @@ impl Media {
                 "video/mp4" if extension.as_ref().is_some_and(|ext| ext == "m4a") => Some(Self::Audio {
                     path: path.normalized(),
                 }),
-                "image/bmp" | "image/jpeg" | "image/tiff" | "image/vnd.microsoft.icon" | "image/webp" => {
-                    Some(Self::Image {
-                        path: path.normalized(),
-                    })
-                }
-                "image/png" => {
-                    if is_animated_png(path) {
+                "image/bmp" | "image/jpeg" | "image/tiff" | "image/vnd.microsoft.icon" => Some(Self::Image {
+                    path: path.normalized(),
+                }),
+                "image/gif" | "image/png" | "image/webp" => {
+                    if is_animated_image(&inferrable) {
                         Some(Self::AnimatedImage {
                             path: path.normalized(),
-                            kind: AnimatedImage::Apng,
                         })
                     } else {
                         Some(Self::Image {
@@ -422,9 +412,8 @@ impl Media {
                         })
                     }
                 }
-                "image/gif" => Some(Self::AnimatedImage {
+                "image/avif" | "image/jxl" => is_animated_image(&inferrable).then(|| Self::AnimatedImage {
                     path: path.normalized(),
-                    kind: AnimatedImage::Gif,
                 }),
                 "image/svg+xml" => Some(Self::Svg {
                     path: path.normalized(),
@@ -701,28 +690,14 @@ impl Collection {
     }
 }
 
-fn is_animated_png(path: &StrictPath) -> bool {
-    let reader = match path.open_buffered() {
-        Ok(handle) => handle,
+fn is_animated_image(path: &std::path::Path) -> bool {
+    match iced_moving_picture::is_animated_path(path) {
+        Ok(animated) => animated,
         Err(e) => {
-            log::error!("Unable to open PNG: {e:?}");
-            return false;
+            log::error!("Unable to inspect image animation: {path:?} | {e:?}");
+            false
         }
-    };
-
-    let decoder = png::Decoder::new(reader);
-
-    let reader = match decoder.read_info() {
-        Ok(reader) => reader,
-        Err(e) => {
-            log::error!("Unable to decode PNG: {e:?}");
-            return false;
-        }
-    };
-
-    let info = reader.info();
-
-    info.is_animated()
+    }
 }
 
 #[cfg(test)]

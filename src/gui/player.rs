@@ -7,7 +7,7 @@ use iced::{
     Alignment, Length, alignment, padding,
     widget::{Image, Responsive, Scrollable, Svg, mouse_area, rule, space},
 };
-use iced_moving_picture::moving_picture;
+use iced_moving_picture::{self as moving_picture, moving_picture};
 
 #[cfg(feature = "video")]
 use gstreamer::prelude::ElementExtManual;
@@ -22,7 +22,7 @@ use crate::{
         widget::{Column, Container, DropDown, Element, Row, Stack, checkbox, text},
     },
     lang,
-    media::{AnimatedImage, Media},
+    media::Media,
     path::StrictPath,
     prelude::{timestamp_hhmmss, timestamp_mmss},
     resource::{
@@ -373,38 +373,31 @@ impl Player {
                     hovered: false,
                 }),
             },
-            Media::AnimatedImage { path, kind } => {
-                let kind = match kind {
-                    AnimatedImage::Apng => moving_picture::Kind::Apng,
-                    AnimatedImage::Gif => moving_picture::Kind::Gif,
-                };
+            Media::AnimatedImage { path } => match Self::load_moving_picture(path) {
+                Ok(frames) => {
+                    let configured = Duration::from_secs(playback.image_duration.get() as u64);
+                    let looped =
+                        frames.duration(moving_picture::DEFAULT_SPEED) * playback.minimum_animation_loops as u32;
 
-                match Self::load_moving_picture(path, kind) {
-                    Ok(frames) => {
-                        let configured = Duration::from_secs(playback.image_duration.get() as u64);
-                        let looped =
-                            frames.duration(moving_picture::DEFAULT_SPEED) * playback.minimum_animation_loops as u32;
-
-                        Ok(Self::AnimatedImage {
-                            media: media.clone(),
-                            frames,
-                            position: Duration::ZERO,
-                            duration: configured.max(looped),
-                            paused: playback.paused,
-                            muted: playback.muted,
-                            looping: false,
-                            dragging: false,
-                            hovered: false,
-                            need_play_on_focus: false,
-                        })
-                    }
-                    Err(e) => Err(Self::Error {
+                    Ok(Self::AnimatedImage {
                         media: media.clone(),
-                        message: e.message(),
+                        frames,
+                        position: Duration::ZERO,
+                        duration: configured.max(looped),
+                        paused: playback.paused,
+                        muted: playback.muted,
+                        looping: false,
+                        dragging: false,
                         hovered: false,
-                    }),
+                        need_play_on_focus: false,
+                    })
                 }
-            }
+                Err(e) => Err(Self::Error {
+                    media: media.clone(),
+                    message: e.message(),
+                    hovered: false,
+                }),
+            },
             #[cfg(feature = "audio")]
             Media::Audio { path } => match Self::load_audio(path, playback, Duration::from_millis(0)) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => {
@@ -486,9 +479,9 @@ impl Player {
         Ok(iced::widget::svg::Handle::from_memory(bytes))
     }
 
-    fn load_moving_picture(source: &StrictPath, kind: moving_picture::Kind) -> Result<moving_picture::Frames, Error> {
+    fn load_moving_picture(source: &StrictPath) -> Result<moving_picture::Frames, Error> {
         let bytes = source.try_read_bytes()?;
-        let frames = moving_picture::Frames::from_bytes(bytes.clone(), kind)?;
+        let frames = moving_picture::Frames::from_bytes(bytes)?;
         Ok(frames)
     }
 

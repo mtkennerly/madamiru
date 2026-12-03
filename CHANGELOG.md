@@ -1,6 +1,7 @@
 ## Unreleased
 
 * Added:
+  * Support for animated AVIF, JPEG XL, and WebP images.
   * Visualizers for audio files, including 9 built-in shaders
     and support to provide your own custom shaders in WGSL.
   * You can now set a source to sequential mode rather than random.
