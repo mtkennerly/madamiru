@@ -1,7 +1,8 @@
 ## Unreleased
 
 * Added:
-  * Support for animated AVIF, JPEG XL, and WebP images.
+  * Support for new static image formats: AVIF, Farbfeld, HDR, JPEG XL, OpenEXR, PNM, QOI, and TGA.
+  * Support for new animated image formats: AVIF, JPEG XL, and WebP images.
   * Visualizers for audio files, including 9 built-in shaders
     and support to provide your own custom shaders in WGSL.
   * You can now set a source to sequential mode rather than random.

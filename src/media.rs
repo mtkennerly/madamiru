@@ -345,14 +345,18 @@ impl Media {
             }
         };
 
-        #[allow(clippy::unnecessary_lazy_evaluations)]
-        let mime = infer::get_from_path(&inferrable)
+        let header = read_header(&inferrable)
             .map_err(|e| {
                 log::error!("Error inferring file type: {path:?} | {e:?}");
                 e
             })
-            .ok()
-            .flatten()
+            .ok();
+        let extension = path.file_extension().map(|x| x.to_lowercase());
+
+        #[allow(clippy::unnecessary_lazy_evaluations)]
+        let mime = header
+            .as_deref()
+            .and_then(infer::get)
             .map(|x| Mime::Pure(x.mime_type()))
             .or_else(|| {
                 #[cfg(target_os = "windows")]
@@ -368,10 +372,8 @@ impl Media {
 
         log::debug!("Inferred file type '{mime:?}': {path:?}");
 
-        mime.and_then(|mime| {
+        if let Some(mime) = mime {
             let mime = mime.essence();
-
-            let extension = path.file_extension().map(|x| x.to_lowercase());
 
             #[cfg(feature = "video")]
             if mime.starts_with("video/") && extension.as_ref().is_none_or(|ext| ext != "m4a") {
@@ -389,7 +391,7 @@ impl Media {
                 });
             }
 
-            match mime {
+            let matched = match mime {
                 #[cfg(feature = "audio")]
                 "audio/mpeg" | "audio/m4a" | "audio/opus" | "audio/x-flac" | "audio/x-wav" => Some(Self::Audio {
                     path: path.normalized(),
@@ -398,10 +400,7 @@ impl Media {
                 "video/mp4" if extension.as_ref().is_some_and(|ext| ext == "m4a") => Some(Self::Audio {
                     path: path.normalized(),
                 }),
-                "image/bmp" | "image/jpeg" | "image/tiff" | "image/vnd.microsoft.icon" => Some(Self::Image {
-                    path: path.normalized(),
-                }),
-                "image/gif" | "image/png" | "image/webp" => {
+                "image/avif" | "image/gif" | "image/jxl" | "image/png" | "image/webp" => {
                     if is_animated_image(&inferrable) {
                         Some(Self::AnimatedImage {
                             path: path.normalized(),
@@ -412,7 +411,13 @@ impl Media {
                         })
                     }
                 }
-                "image/avif" | "image/jxl" => is_animated_image(&inferrable).then(|| Self::AnimatedImage {
+                "image/bmp"
+                | "image/jpeg"
+                | "image/tiff"
+                | "image/vnd.microsoft.icon"
+                | "image/x-icon"
+                | "image/x-tga"
+                | "image/x-targa" => Some(Self::Image {
                     path: path.normalized(),
                 }),
                 "image/svg+xml" => Some(Self::Svg {
@@ -422,8 +427,43 @@ impl Media {
                     path: path.normalized(),
                 }),
                 _ => None,
+            };
+
+            if matched.is_some() {
+                return matched;
             }
-        })
+        }
+
+        if let Some(header) = header.as_deref() {
+            match image::guess_format(header) {
+                Ok(
+                    image::ImageFormat::OpenExr
+                    | image::ImageFormat::Hdr
+                    | image::ImageFormat::Qoi
+                    | image::ImageFormat::Farbfeld,
+                ) => {
+                    return Some(Self::Image {
+                        path: path.normalized(),
+                    });
+                }
+                Ok(image::ImageFormat::Pnm)
+                    if matches!(extension.as_deref(), Some("pbm" | "pgm" | "ppm" | "pam" | "pnm")) =>
+                {
+                    return Some(Self::Image {
+                        path: path.normalized(),
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        if extension.as_deref() == Some("tga") {
+            return Some(Self::Image {
+                path: path.normalized(),
+            });
+        }
+
+        None
     }
 }
 
@@ -688,6 +728,14 @@ impl Collection {
             .unique()
             .collect()
     }
+}
+
+fn read_header(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut buf = Vec::new();
+    std::fs::File::open(path)?.take(8192).read_to_end(&mut buf)?;
+    Ok(buf)
 }
 
 fn is_animated_image(path: &std::path::Path) -> bool {
@@ -1006,5 +1054,88 @@ mod tests {
         }
 
         assert!(first_randoms.len() > 1);
+    }
+
+    fn encode_image(img: &image::DynamicImage, format: image::ImageFormat) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, format).unwrap();
+        buf.into_inner()
+    }
+
+    #[test]
+    fn identifies_extra_static_image_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let rgba = image::DynamicImage::new_rgba8(2, 2);
+        let rgba16 = image::DynamicImage::new_rgba16(2, 2);
+        let rgb = image::DynamicImage::new_rgb8(2, 2);
+        let rgb32f = image::DynamicImage::new_rgb32f(2, 2);
+        let rgba32f = image::DynamicImage::new_rgba32f(2, 2);
+
+        write_file(&dir, "sample.qoi", &encode_image(&rgba, image::ImageFormat::Qoi));
+        write_file(&dir, "sample.exr", &encode_image(&rgba32f, image::ImageFormat::OpenExr));
+        write_file(&dir, "sample.hdr", &encode_image(&rgb32f, image::ImageFormat::Hdr));
+        write_file(&dir, "sample.ff", &encode_image(&rgba16, image::ImageFormat::Farbfeld));
+        write_file(&dir, "sample.ppm", &encode_image(&rgb, image::ImageFormat::Pnm));
+        write_file(&dir, "sample.tga", &encode_image(&rgba, image::ImageFormat::Tga));
+
+        // Minimal valid static JXL codestream.
+        write_file(
+            &dir,
+            "static.jxl",
+            &[
+                0xff, 0x0a, 0x30, 0x54, 0x10, 0x09, 0x08, 0x06, 0x01, 0x00, 0x78, 0x00, 0x4b, 0x38, 0x41, 0x3c, 0xb6,
+                0x3a, 0x51, 0xfe, 0x00, 0x47, 0x1e, 0xa0, 0x85, 0xb8, 0x27, 0x1a, 0x48, 0x45, 0x84, 0x1b, 0x71, 0x4f,
+                0xa8, 0x3e, 0x8e, 0x30, 0x03, 0x92, 0x84, 0x01,
+            ],
+        );
+
+        // Minimal valid 1x1 static AVIF.
+        write_file(
+            &dir,
+            "static.avif",
+            &[
+                0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 0x00, 0x00, 0x00, 0x00, 0x61,
+                0x76, 0x69, 0x66, 0x6d, 0x69, 0x66, 0x31, 0x6d, 0x69, 0x61, 0x66, 0x4d, 0x41, 0x31, 0x41, 0x00, 0x00,
+                0x00, 0xf2, 0x6d, 0x65, 0x74, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x68, 0x64, 0x6c,
+                0x72, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x69, 0x63, 0x74, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x6c, 0x69, 0x62, 0x61, 0x76, 0x69, 0x66, 0x00, 0x00,
+                0x00, 0x00, 0x0e, 0x70, 0x69, 0x74, 0x6d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1e,
+                0x69, 0x6c, 0x6f, 0x63, 0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+                0x01, 0x00, 0x00, 0x01, 0x1a, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x28, 0x69, 0x69, 0x6e, 0x66,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1a, 0x69, 0x6e, 0x66, 0x65, 0x02, 0x00, 0x00,
+                0x00, 0x00, 0x01, 0x00, 0x00, 0x61, 0x76, 0x30, 0x31, 0x43, 0x6f, 0x6c, 0x6f, 0x72, 0x00, 0x00, 0x00,
+                0x00, 0x6a, 0x69, 0x70, 0x72, 0x70, 0x00, 0x00, 0x00, 0x4b, 0x69, 0x70, 0x63, 0x6f, 0x00, 0x00, 0x00,
+                0x14, 0x69, 0x73, 0x70, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                0x00, 0x00, 0x00, 0x10, 0x70, 0x69, 0x78, 0x69, 0x00, 0x00, 0x00, 0x00, 0x03, 0x08, 0x08, 0x08, 0x00,
+                0x00, 0x00, 0x0c, 0x61, 0x76, 0x31, 0x43, 0x81, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0x63, 0x6f,
+                0x6c, 0x72, 0x6e, 0x63, 0x6c, 0x78, 0x00, 0x01, 0x00, 0x0d, 0x00, 0x06, 0x80, 0x00, 0x00, 0x00, 0x17,
+                0x69, 0x70, 0x6d, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x04, 0x01, 0x02,
+                0x83, 0x04, 0x00, 0x00, 0x00, 0x1f, 0x6d, 0x64, 0x61, 0x74, 0x12, 0x00, 0x0a, 0x07, 0x38, 0x00, 0x06,
+                0x10, 0x10, 0xd0, 0x69, 0x32, 0x0a, 0x1f, 0xf0, 0x3f, 0xff, 0xff, 0xc4, 0x00, 0x00, 0xaf, 0x70,
+            ],
+        );
+
+        // Plain text starting with "P1" must not be misidentified as PNM.
+        write_file(&dir, "notes.txt", b"P1: fix bug\n");
+
+        for name in [
+            "static.jxl",
+            "static.avif",
+            "sample.qoi",
+            "sample.exr",
+            "sample.hdr",
+            "sample.ff",
+            "sample.ppm",
+            "sample.tga",
+        ] {
+            let path = StrictPath::from(dir.path().join(name));
+            assert!(
+                matches!(Media::identify(&path), Some(Media::Image { .. })),
+                "expected {name} to be identified as Media::Image"
+            );
+        }
+
+        let text_path = StrictPath::from(dir.path().join("notes.txt"));
+        assert_eq!(None, Media::identify(&text_path));
     }
 }

@@ -1,5 +1,6 @@
 #[cfg(feature = "audio")]
 mod audio;
+mod image;
 
 use std::{sync::Arc, time::Duration};
 
@@ -470,8 +471,7 @@ impl Player {
     }
 
     fn load_image(source: &StrictPath) -> Result<iced::widget::image::Handle, Error> {
-        let bytes = source.try_read_bytes()?;
-        Ok(iced::widget::image::Handle::from_bytes(bytes))
+        image::load(source)
     }
 
     fn load_svg(source: &StrictPath) -> Result<iced::widget::svg::Handle, Error> {

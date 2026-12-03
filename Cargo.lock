@@ -3387,6 +3387,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 name = "madamiru"
 version = "0.6.0"
 dependencies = [
+ "av1oxide",
  "bytemuck",
  "chrono",
  "clap",
@@ -3405,6 +3406,7 @@ dependencies = [
  "infer",
  "intl-memoizer",
  "itertools 0.15.0",
+ "jxl-oxide",
  "log",
  "mime_guess",
  "naga",

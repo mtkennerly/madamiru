@@ -14,6 +14,7 @@ audio = ["dep:rodio", "dep:symphonia", "dep:symphonia-adapter-libopus"]
 video = ["dep:gstreamer", "dep:gstreamer-app", "dep:iced_video_player"]
 
 [dependencies]
+av1oxide = "0.5.1"
 bytemuck = "1.25.2"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.7", features = ["derive", "wrap_help"] }
@@ -28,10 +29,11 @@ gstreamer-app = { version = "0.23.5", optional = true }
 iced = { version = "0.14.0", features = ["advanced", "advanced-shaping", "canvas", "crisp", "image", "lazy", "svg", "tiny-skia", "tokio", "wayland", "wgpu", "x11"], default-features = false }
 iced_moving_picture = { version = "0.4.0", features = ["avif", "jxl"], default-features = false }
 iced_video_player = { version = "0.6.0", optional = true }
-image = { version = "0.25.10", features = ["ico"], default-features = false }
+image = { version = "0.25.10", features = ["exr", "ff", "hdr", "ico", "pnm", "qoi", "tga"], default-features = false }
 infer = "0.22.0"
 intl-memoizer = "0.5.3"
 itertools = "0.15.0"
+jxl-oxide = { version = "0.12.6", features = ["moxcms"] }
 log = "0.4.35"
 mime_guess = "2.0.5"
 num-complex = { version = "0.4.6", features = ["rand"] }
