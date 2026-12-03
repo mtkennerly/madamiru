@@ -274,6 +274,7 @@ pub enum Container {
     PlayerGroupControls,
     PlayerGroupTitle,
     Tooltip,
+    VisualizerSelected,
     FileDrag,
 }
 impl container::Catalog for Theme {
@@ -294,6 +295,7 @@ impl container::Catalog for Theme {
                 Container::PlayerGroupTitle => self.field.alpha(0.45).into(),
                 Container::ModalBackground => self.modal_background.into(),
                 Container::Tooltip => self.field.into(),
+                Container::VisualizerSelected => self.positive.alpha(0.14).into(),
                 Container::FileDrag => self.field.alpha(0.9).into(),
                 _ => self.background.into(),
             }),
@@ -349,6 +351,7 @@ impl container::Catalog for Theme {
                     Container::PlayerGroupTitle => Radius::new(10.0).bottom(0.0),
                     Container::ModalBackground => 5.0.into(),
                     Container::Tooltip => 20.0.into(),
+                    Container::VisualizerSelected => 6.0.into(),
                     _ => 0.0.into(),
                 },
             },

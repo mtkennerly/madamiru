@@ -176,6 +176,8 @@ pub enum Event {
     SetMute(bool),
     SetVolume(f32),
     SetVisualizerOverride(Option<VisualizerEffect>),
+    AddRandomVisualizerOverride,
+    RemoveRandomVisualizerOverride,
     MoveVisualizerOverride(usize, EditDirection),
     ShowVisualizerMenu(Option<bool>),
     Seek(Duration),
@@ -1028,7 +1030,15 @@ impl Player {
     }
 
     #[must_use]
-    pub fn update(&mut self, event: Event, playback: &Playback) -> Option<Update> {
+    pub fn update(
+        &mut self,
+        event: Event,
+        playback: &Playback,
+        custom_visualizers: &CustomVisualizers,
+    ) -> Option<Update> {
+        #[cfg(not(feature = "audio"))]
+        let _ = custom_visualizers;
+
         match self {
             Self::Idle { hovered } => match event {
                 Event::SetPause(_) => None,
@@ -1036,6 +1046,8 @@ impl Player {
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
                 Event::SetVisualizerOverride(_) => None,
+                Event::AddRandomVisualizerOverride => None,
+                Event::RemoveRandomVisualizerOverride => None,
                 Event::MoveVisualizerOverride(..) => None,
                 Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(_) => None,
@@ -1065,6 +1077,8 @@ impl Player {
                 Event::SetMute(_) => None,
                 Event::SetVolume(_) => None,
                 Event::SetVisualizerOverride(_) => None,
+                Event::AddRandomVisualizerOverride => None,
+                Event::RemoveRandomVisualizerOverride => None,
                 Event::MoveVisualizerOverride(..) => None,
                 Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(_) => None,
@@ -1113,6 +1127,8 @@ impl Player {
                 }
                 Event::SetVolume(_) => None,
                 Event::SetVisualizerOverride(_) => None,
+                Event::AddRandomVisualizerOverride => None,
+                Event::RemoveRandomVisualizerOverride => None,
                 Event::MoveVisualizerOverride(..) => None,
                 Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
@@ -1186,6 +1202,8 @@ impl Player {
                 }
                 Event::SetVolume(_) => None,
                 Event::SetVisualizerOverride(_) => None,
+                Event::AddRandomVisualizerOverride => None,
+                Event::RemoveRandomVisualizerOverride => None,
                 Event::MoveVisualizerOverride(..) => None,
                 Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
@@ -1260,6 +1278,8 @@ impl Player {
                 }
                 Event::SetVolume(_) => None,
                 Event::SetVisualizerOverride(_) => None,
+                Event::AddRandomVisualizerOverride => None,
+                Event::RemoveRandomVisualizerOverride => None,
                 Event::MoveVisualizerOverride(..) => None,
                 Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
@@ -1392,6 +1412,40 @@ impl Player {
                         }
                     }
                 },
+                Event::AddRandomVisualizerOverride => {
+                    use rand::RngExt;
+
+                    if visualizer_overrides.is_empty()
+                        && let Some(current) = visualizer_effect.clone()
+                    {
+                        visualizer_overrides.push(current);
+                    }
+
+                    let mut candidates: Vec<_> = custom_visualizers
+                        .all_effects()
+                        .into_iter()
+                        .filter(|e| !visualizer_overrides.contains(e))
+                        .collect();
+
+                    if !candidates.is_empty() {
+                        let idx = rand::rng().random_range(0..candidates.len());
+                        visualizer_overrides.push(candidates.swap_remove(idx));
+                    }
+                    None
+                }
+                Event::RemoveRandomVisualizerOverride => {
+                    use rand::RngExt;
+
+                    if !visualizer_overrides.is_empty() {
+                        let idx = rand::rng().random_range(0..visualizer_overrides.len());
+                        let removed = visualizer_overrides.remove(idx);
+                        if visualizer_overrides.is_empty() {
+                            *visualizer_effect = Some(removed);
+                            return Some(Update::VisualizerOverrideCleared);
+                        }
+                    }
+                    None
+                }
                 Event::MoveVisualizerOverride(index, direction) => {
                     visualizer_overrides.swap(index, direction.shift(index));
                     None
@@ -1488,6 +1542,8 @@ impl Player {
                     None
                 }
                 Event::SetVisualizerOverride(_) => None,
+                Event::AddRandomVisualizerOverride => None,
+                Event::RemoveRandomVisualizerOverride => None,
                 Event::MoveVisualizerOverride(..) => None,
                 Event::ShowVisualizerMenu(_) => None,
                 Event::Seek(offset) => {
@@ -2223,11 +2279,44 @@ impl Player {
                     visualizer_effect.iter().collect()
                 };
 
-                let visualizer_menu =
-                    {
-                        let mut items = Column::new().spacing(2).padding(4);
+                let visualizer_menu = {
+                    const MENU_ROW_HEIGHT: f32 = 28.0;
 
-                        items = items.push(
+                    let make_checkbox = |label: String, checked: bool, effect: VisualizerEffect| {
+                        checkbox(label, checked, move |_| Message::Player {
+                            grid_id,
+                            player_id,
+                            event: Event::SetVisualizerOverride(Some(effect.clone())),
+                        })
+                        .size(16)
+                        .width(Length::Fill)
+                    };
+
+                    fn make_row<'a>(content: Element<'a>) -> Container<'a> {
+                        Container::new(content)
+                            .height(MENU_ROW_HEIGHT)
+                            .align_y(alignment::Vertical::Center)
+                            .padding([0, 8])
+                    }
+
+                    let unselected_builtin: Vec<_> = VisualizerEffect::ALL
+                        .iter()
+                        .filter(|e| !visualizer_overrides.contains(e))
+                        .collect();
+                    let unselected_custom: Vec<_> = custom_visualizers
+                        .effects()
+                        .into_iter()
+                        .filter(|e| !visualizer_overrides.contains(e))
+                        .collect();
+
+                    let can_add_random = unselected_builtin.iter().any(|e| !active_effects.contains(e))
+                        || unselected_custom.iter().any(|e| !active_effects.contains(&e));
+
+                    let header = Row::new()
+                        .spacing(4)
+                        .padding(padding::top(4).bottom(4).left(8).right(8))
+                        .align_y(alignment::Vertical::Center)
+                        .push(
                             button::bare(lang::action::reset())
                                 .width(Length::Fill)
                                 .on_press_maybe((!visualizer_overrides.is_empty()).then(|| Message::Player {
@@ -2236,111 +2325,108 @@ impl Player {
                                     event: Event::SetVisualizerOverride(None),
                                 }))
                                 .padding([4, 8]),
-                        );
-
-                        let make_checkbox = |label: String, checked: bool, effect: VisualizerEffect| {
-                            checkbox(label, checked, move |_| Message::Player {
-                                grid_id,
-                                player_id,
-                                event: Event::SetVisualizerOverride(Some(effect.clone())),
-                            })
-                            .size(16)
-                            .width(Length::Fill)
-                        };
-
-                        let unselected_builtin: Vec<_> = VisualizerEffect::ALL
-                            .iter()
-                            .filter(|e| !visualizer_overrides.contains(e))
-                            .collect();
-                        let unselected_custom: Vec<_> = custom_visualizers
-                            .effects()
-                            .into_iter()
-                            .filter(|e| !visualizer_overrides.contains(e))
-                            .collect();
-
-                        let mut has_section = false;
-
-                        if !visualizer_overrides.is_empty() {
-                            let can_reorder = visualizer_overrides.len() > 1;
-                            for (index, e) in visualizer_overrides.iter().enumerate() {
-                                let mut row =
-                                    Row::new()
-                                        .spacing(4)
-                                        .align_y(alignment::Vertical::Center)
-                                        .push(make_checkbox(
-                                            custom_visualizers.display_name_tagged(e),
-                                            true,
-                                            e.clone(),
-                                        ));
-
-                                if can_reorder {
-                                    row = row
-                                        .push(button::mini_icon(Icon::ArrowUpward).on_press_maybe((index > 0).then(
-                                            || Message::Player {
-                                                grid_id,
-                                                player_id,
-                                                event: Event::MoveVisualizerOverride(index, EditDirection::Up),
-                                            },
-                                        )))
-                                        .push(button::mini_icon(Icon::ArrowDownward).on_press_maybe(
-                                            (index + 1 < visualizer_overrides.len()).then(|| Message::Player {
-                                                grid_id,
-                                                player_id,
-                                                event: Event::MoveVisualizerOverride(index, EditDirection::Down),
-                                            }),
-                                        ));
-                                }
-
-                                items = items.push(Container::new(row).padding([2, 8]));
-                            }
-                            has_section = true;
-                        }
-
-                        if !unselected_builtin.is_empty() {
-                            if has_section {
-                                items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
-                            }
-                            for e in unselected_builtin {
-                                items = items.push(
-                                    Container::new(make_checkbox(custom_visualizers.display_name(e), false, e.clone()))
-                                        .padding([2, 8]),
-                                );
-                            }
-                            has_section = true;
-                        }
-
-                        if !unselected_custom.is_empty() {
-                            if has_section {
-                                items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
-                            }
-                            for e in unselected_custom {
-                                items = items.push(
-                                    Container::new(make_checkbox(custom_visualizers.display_name(&e), false, e))
-                                        .padding([2, 8]),
-                                );
-                            }
-                        }
-
-                        DropDown::new(
-                            button::icon(Icon::Gradient)
-                                .on_press(Message::Player {
+                        )
+                        .push(
+                            button::icon(Icon::Add)
+                                .padding([2, 4])
+                                .on_press_maybe(can_add_random.then(|| Message::Player {
                                     grid_id,
                                     player_id,
-                                    event: Event::ShowVisualizerMenu(None),
-                                })
-                                .tooltip(lang::thing::visualizer()),
-                            Container::new(Scrollable::new(items))
-                                .width(Length::Fixed(300.0))
-                                .max_height(260.0)
-                                .class(style::Container::Tooltip),
-                            *selecting_visualizer,
+                                    event: Event::AddRandomVisualizerOverride,
+                                })),
                         )
-                        .on_dismiss(Message::Player {
-                            grid_id,
-                            player_id,
-                            event: Event::ShowVisualizerMenu(Some(false)),
-                        })
-                    };
+                        .push(button::icon(Icon::Remove).padding([2, 4]).on_press_maybe(
+                            (!visualizer_overrides.is_empty()).then(|| Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::RemoveRandomVisualizerOverride,
+                            }),
+                        ));
+
+                    let mut items = Column::new()
+                        .spacing(2)
+                        .padding(padding::top(4).bottom(4).left(4).right(12));
+
+                    if !visualizer_overrides.is_empty() {
+                        let can_reorder = visualizer_overrides.len() > 1;
+                        let mut selected_items = Column::new().spacing(2);
+                        for (index, e) in visualizer_overrides.iter().enumerate() {
+                            let mut row =
+                                Row::new()
+                                    .spacing(4)
+                                    .align_y(alignment::Vertical::Center)
+                                    .push(make_checkbox(
+                                        custom_visualizers.display_name_tagged(e),
+                                        true,
+                                        e.clone(),
+                                    ));
+
+                            if can_reorder {
+                                row = row
+                                    .push(button::mini_icon(Icon::ArrowUpward).padding([2, 4]).on_press_maybe(
+                                        (index > 0).then(|| Message::Player {
+                                            grid_id,
+                                            player_id,
+                                            event: Event::MoveVisualizerOverride(index, EditDirection::Up),
+                                        }),
+                                    ))
+                                    .push(button::mini_icon(Icon::ArrowDownward).padding([2, 4]).on_press_maybe(
+                                        (index + 1 < visualizer_overrides.len()).then(|| Message::Player {
+                                            grid_id,
+                                            player_id,
+                                            event: Event::MoveVisualizerOverride(index, EditDirection::Down),
+                                        }),
+                                    ));
+                            }
+
+                            selected_items = selected_items.push(make_row(row.into()));
+                        }
+                        items = items.push(Container::new(selected_items).class(style::Container::VisualizerSelected));
+                    }
+
+                    for e in unselected_builtin {
+                        items = items.push(make_row(
+                            make_checkbox(custom_visualizers.display_name(e), false, e.clone()).into(),
+                        ));
+                    }
+
+                    if !unselected_custom.is_empty() {
+                        items = items.push(Container::new(rule::horizontal(1)).padding([4, 4]));
+                        for e in unselected_custom {
+                            items = items.push(make_row(
+                                make_checkbox(custom_visualizers.display_name(&e), false, e).into(),
+                            ));
+                        }
+                    }
+
+                    let menu_content = Column::new()
+                        .push(header)
+                        .push(Container::new(rule::horizontal(1)).padding([0, 8]))
+                        .push(
+                            Container::new(Scrollable::new(items).height(Length::Shrink))
+                                .padding(padding::bottom(10).right(6)),
+                        );
+
+                    DropDown::new(
+                        button::icon(Icon::Gradient)
+                            .on_press(Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::ShowVisualizerMenu(None),
+                            })
+                            .tooltip(lang::thing::visualizer()),
+                        Container::new(menu_content)
+                            .width(Length::Fixed(300.0))
+                            .max_height(280.0)
+                            .class(style::Container::Tooltip),
+                        *selecting_visualizer,
+                    )
+                    .on_dismiss(Message::Player {
+                        grid_id,
+                        player_id,
+                        event: Event::ShowVisualizerMenu(Some(false)),
+                    })
+                };
 
                 let top_controls = overlay.top_controls.then_some(
                     Container::new(

@@ -592,7 +592,13 @@ impl App {
             if *other_grid_id == originator {
                 continue;
             }
-            grid.synchronize_players(None, category, event.clone(), &self.config.playback);
+            grid.synchronize_players(
+                None,
+                category,
+                event.clone(),
+                &self.config.playback,
+                &self.custom_visualizers,
+            );
         }
     }
 

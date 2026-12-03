@@ -469,7 +469,7 @@ impl Grid {
                 let player = self.players.get_mut(player_id.0)?;
                 let category = player.category();
 
-                match player.update(event, &playback) {
+                match player.update(event, &playback, custom_visualizers) {
                     Some(update) => match update {
                         player::Update::MuteChanged => Some(Update::MuteChanged),
                         player::Update::PauseChanged(paused) => {
@@ -478,6 +478,7 @@ impl Grid {
                                 category,
                                 player::Event::SetPause(paused),
                                 &playback,
+                                custom_visualizers,
                             );
                             Some(Update::PauseChanged { category, paused })
                         }
@@ -487,11 +488,18 @@ impl Grid {
                                 category,
                                 player::Event::SeekRelative(position),
                                 &playback,
+                                custom_visualizers,
                             );
                             Some(Update::RelativePositionChanged { category, position })
                         }
                         player::Update::Step(step) => {
-                            self.synchronize_players(Some(player_id), category, player::Event::Step(step), &playback);
+                            self.synchronize_players(
+                                Some(player_id),
+                                category,
+                                player::Event::Step(step),
+                                &playback,
+                                custom_visualizers,
+                            );
                             Some(Update::Step { category, step })
                         }
                         player::Update::EndOfStream => {
@@ -591,6 +599,7 @@ impl Grid {
         category: player::Category,
         event: player::Event,
         playback: &Playback,
+        custom_visualizers: &CustomVisualizers,
     ) {
         if !playback.synchronized {
             return;
@@ -599,7 +608,7 @@ impl Grid {
             if Some(player::Id(i)) == originator || category != player.category() {
                 continue;
             }
-            let _ = player.update(event.clone(), playback);
+            let _ = player.update(event.clone(), playback, custom_visualizers);
         }
     }
 
