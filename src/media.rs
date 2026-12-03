@@ -366,7 +366,7 @@ impl Media {
                 #[cfg(not(target_os = "windows"))]
                 {
                     tree_magic_mini::from_filepath(&inferrable)
-                        .filter(|mime| *mime != "application/octet-stream")
+                        .filter(|mime| !matches!(*mime, "application/octet-stream" | "text/plain"))
                         .map(Mime::Database)
                 }
             })
@@ -1199,22 +1199,37 @@ mod tests {
         assert_eq!(None, Media::identify(&text_path));
     }
 
-    #[cfg(feature = "audio")]
-    #[test_case("sample.aac", &[0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC], true ; "aac")]
-    #[test_case("sample.aiff", b"FORM\x00\x00\x00\x04AIFF", true ; "aiff")]
-    #[test_case("sample.aifc", b"FORM\x00\x00\x00\x04AIFC", true ; "aifc")]
-    #[test_case("sample.caf", b"caff\x00\x01\x00\x00", true ; "caf")]
-    #[test_case("book.m4b", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", true ; "m4b")]
-    #[test_case("ring.m4r", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", true ; "m4r")]
-    #[test_case("track.mka", b"\x1A\x45\xDF\xA3\x93\x42\x82\x88matroska", true ; "mka")]
-    #[test_case("track.weba", b"\x1A\x45\xDF\xA3\x93\x42\x82\x84webm", true ; "weba")]
-    #[test_case("sample.mp2", &[0xFF, 0xFD, 0x00, 0x00], true ; "mp2")]
-    #[test_case("sample.ogg", b"OggS\x00\x02\x00\x00", true ; "ogg")]
-    #[test_case("sample.oga", b"OggS\x00\x02\x00\x00", true ; "oga")]
-    #[test_case("video.ogv", b"OggS\x00\x02\x00\x00", false ; "ogv_not_audio")]
-    fn identifies_extra_audio_formats(name: &str, bytes: &[u8], expected: bool) {
+    #[test]
+    fn identifies_svg() {
         let dir = tempfile::tempdir().unwrap();
-        write_file(&dir, name, bytes);
+        write_file(&dir, "icon.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+        let path = StrictPath::from(dir.path().join("icon.svg"));
+        assert!(matches!(Media::identify(&path), Some(Media::Svg { .. })));
+    }
+
+    #[cfg(feature = "audio")]
+    fn ebml_bytes(header: &[u8]) -> Vec<u8> {
+        let mut buf = vec![0; 260];
+        buf[..header.len()].copy_from_slice(header);
+        buf
+    }
+
+    #[cfg(feature = "audio")]
+    #[test_case("sample.aac", vec![0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC], true ; "aac")]
+    #[test_case("sample.aiff", b"FORM\x00\x00\x00\x04AIFF".to_vec(), true ; "aiff")]
+    #[test_case("sample.aifc", b"FORM\x00\x00\x00\x04AIFC".to_vec(), true ; "aifc")]
+    #[test_case("sample.caf", b"caff\x00\x01\x00\x00".to_vec(), true ; "caf")]
+    #[test_case("book.m4b", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom".to_vec(), true ; "m4b")]
+    #[test_case("ring.m4r", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom".to_vec(), true ; "m4r")]
+    #[test_case("track.mka", ebml_bytes(b"\x1A\x45\xDF\xA3\x93\x42\x82\x88matroska"), true ; "mka")]
+    #[test_case("track.weba", ebml_bytes(b"\x1A\x45\xDF\xA3\x93\x42\x82\x84webm"), true ; "weba")]
+    #[test_case("sample.mp2", vec![0xFF, 0xFD, 0x00, 0x00], true ; "mp2")]
+    #[test_case("sample.ogg", b"OggS\x00\x02\x00\x00".to_vec(), true ; "ogg")]
+    #[test_case("sample.oga", b"OggS\x00\x02\x00\x00".to_vec(), true ; "oga")]
+    #[test_case("video.ogv", b"OggS\x00\x02\x00\x00".to_vec(), false ; "ogv_not_audio")]
+    fn identifies_extra_audio_formats(name: &str, bytes: Vec<u8>, expected: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        write_file(&dir, name, &bytes);
         let path = StrictPath::from(dir.path().join(name));
         assert_eq!(expected, matches!(Media::identify(&path), Some(Media::Audio { .. })));
     }
