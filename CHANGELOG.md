@@ -1,6 +1,7 @@
 ## Unreleased
 
 * Added:
+  * Support for new audio formats: AAC, AIFF, CAF, M4B, MKA, MP2, Ogg, and WebA.
   * Support for new static image formats: AVIF, Farbfeld, HDR, JPEG XL, OpenEXR, PNM, QOI, and TGA.
   * Support for new animated image formats: AVIF, JPEG XL, and WebP images.
   * Visualizers for audio files, including 9 built-in shaders

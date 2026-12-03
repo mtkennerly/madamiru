@@ -444,3 +444,73 @@ impl<S: Source> Source for FftCaptureSource<S> {
         self.inner.try_seek(pos)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_aiff_bytes() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        // FORM header: 4 ("AIFF") + COMM (26) + SSND (20) = 50 bytes.
+        bytes.extend_from_slice(b"FORM");
+        bytes.extend_from_slice(&50u32.to_be_bytes());
+        bytes.extend_from_slice(b"AIFF");
+        // COMM chunk: 1 channel, 2 frames, 16-bit, 44100 Hz (80-bit IEEE extended).
+        bytes.extend_from_slice(b"COMM");
+        bytes.extend_from_slice(&18u32.to_be_bytes());
+        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.extend_from_slice(&2u32.to_be_bytes());
+        bytes.extend_from_slice(&16u16.to_be_bytes());
+        bytes.extend_from_slice(&[0x40, 0x0e, 0xac, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        // SSND chunk: offset (4) + block_size (4) + 2 mono s16be frames (4) = 12 bytes.
+        bytes.extend_from_slice(b"SSND");
+        bytes.extend_from_slice(&12u32.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&1000i16.to_be_bytes());
+        bytes.extend_from_slice(&(-1000i16).to_be_bytes());
+        bytes
+    }
+
+    fn minimal_caf_bytes() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        // File header: "caff", version 1, flags 0.
+        bytes.extend_from_slice(b"caff");
+        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.extend_from_slice(&0u16.to_be_bytes());
+        // desc chunk (32 bytes): 44100 Hz lpcm, 16-bit BE, 1 channel, 2 bytes/packet.
+        bytes.extend_from_slice(b"desc");
+        bytes.extend_from_slice(&32i64.to_be_bytes());
+        bytes.extend_from_slice(&44_100.0f64.to_be_bytes());
+        bytes.extend_from_slice(b"lpcm");
+        bytes.extend_from_slice(&0u32.to_be_bytes()); // format flags (BE signed int)
+        bytes.extend_from_slice(&2u32.to_be_bytes()); // bytes per packet
+        bytes.extend_from_slice(&1u32.to_be_bytes()); // frames per packet
+        bytes.extend_from_slice(&1u32.to_be_bytes()); // channels per frame
+        bytes.extend_from_slice(&16u32.to_be_bytes()); // bits per channel
+        // data chunk: edit_count (4) + 2 mono s16be frames (4) = 8 bytes.
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&8i64.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&1000i16.to_be_bytes());
+        bytes.extend_from_slice(&(-1000i16).to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn decodes_aiff_and_caf_sources() {
+        let dir = tempfile::tempdir().unwrap();
+
+        for (name, data) in [
+            ("sample.aiff", minimal_aiff_bytes()),
+            ("sample.caf", minimal_caf_bytes()),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, data).unwrap();
+
+            let mut source = CustomSymphoniaSource::open(&path).unwrap();
+            assert!(source.total_duration().is_some(), "expected duration for {name}");
+            assert!(source.next().is_some(), "expected decoded sample for {name}");
+        }
+    }
+}

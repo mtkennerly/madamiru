@@ -6,7 +6,7 @@ that can automatically shuffle multiple videos, images, and songs at once in a g
 * Customizable layout with multiple groups of dynamically selected media
 * Video formats: AVI, M4V, MKV, MOV, MP4, WebM,
   plus any others supported by [GStreamer](https://gstreamer.freedesktop.org)
-* Audio formats: FLAC, M4A, MP3, Opus, WAV
+* Audio formats:<!-- AAC, AIFF, CAF,--> FLAC, M4A,<!-- M4B, MKA, MP2,--> MP3,<!-- Ogg,--> Opus, WAV<!--, WebA-->
 * Image formats:<!-- AVIF,--> BMP,<!-- Farbfeld,--> GIF,<!-- HDR,--> ICO, JPEG,<!-- JPEG XL, OpenEXR,--> PNG,<!-- PNM, QOI,--> SVG,<!-- TGA,--> TIFF, WebP
 * Animated image formats: APNG, <!-- AVIF, --> GIF <!--, JPEG XL, WebP -->
 * Subtitles are supported within MKV (but not as separate files)

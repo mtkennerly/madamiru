@@ -376,7 +376,10 @@ impl Media {
             let mime = mime.essence();
 
             #[cfg(feature = "video")]
-            if mime.starts_with("video/") && extension.as_ref().is_none_or(|ext| ext != "m4a") {
+            if (mime.starts_with("video/")
+                && !matches!(extension.as_deref(), Some("m4a" | "m4b" | "m4r" | "mka" | "weba")))
+                || (mime == "audio/ogg" && extension.as_deref() == Some("ogv"))
+            {
                 // The exact formats supported will depend on the user's GStreamer plugins,
                 // so just go ahead and try it. Some that work by default on Windows:
                 // * video/mp4
@@ -393,11 +396,26 @@ impl Media {
 
             let matched = match mime {
                 #[cfg(feature = "audio")]
-                "audio/mpeg" | "audio/m4a" | "audio/opus" | "audio/x-flac" | "audio/x-wav" => Some(Self::Audio {
+                "audio/aac" | "audio/x-aac" | "audio/aiff" | "audio/x-aiff" | "audio/x-aifc" | "audio/x-caf"
+                | "audio/flac" | "audio/x-flac" | "audio/m4a" | "audio/x-m4a" | "audio/m4b" | "audio/x-m4b"
+                | "audio/x-m4r" | "audio/mp4" | "audio/x-matroska" | "audio/mpeg" | "audio/mp1" | "audio/mp2"
+                | "audio/mp3" | "audio/opus" | "audio/wav" | "audio/x-wav" | "audio/webm" => Some(Self::Audio {
                     path: path.normalized(),
                 }),
                 #[cfg(feature = "audio")]
-                "video/mp4" if extension.as_ref().is_some_and(|ext| ext == "m4a") => Some(Self::Audio {
+                "audio/ogg" if extension.as_deref() != Some("ogv") => Some(Self::Audio {
+                    path: path.normalized(),
+                }),
+                #[cfg(feature = "audio")]
+                "video/mp4" if matches!(extension.as_deref(), Some("m4a" | "m4b" | "m4r")) => Some(Self::Audio {
+                    path: path.normalized(),
+                }),
+                #[cfg(feature = "audio")]
+                "video/x-matroska" if extension.as_deref() == Some("mka") => Some(Self::Audio {
+                    path: path.normalized(),
+                }),
+                #[cfg(feature = "audio")]
+                "video/webm" if extension.as_deref() == Some("weba") => Some(Self::Audio {
                     path: path.normalized(),
                 }),
                 "image/avif" | "image/gif" | "image/jxl" | "image/png" | "image/webp" => {
@@ -435,6 +453,19 @@ impl Media {
         }
 
         if let Some(header) = header.as_deref() {
+            #[cfg(feature = "audio")]
+            if header.starts_with(b"caff\x00\x01")
+                || (header.len() >= 12 && &header[0..4] == b"FORM" && &header[8..12] == b"AIFC")
+                || (matches!(extension.as_deref(), Some("mp1" | "mp2"))
+                    && header.len() >= 2
+                    && (header.starts_with(b"ID3")
+                        || (header[0] == 0xFF && matches!(header[1] & 0xFE, 0xE4 | 0xE6 | 0xF4 | 0xF6 | 0xFC | 0xFE))))
+            {
+                return Some(Self::Audio {
+                    path: path.normalized(),
+                });
+            }
+
             match image::guess_format(header) {
                 Ok(
                     image::ImageFormat::OpenExr
@@ -752,6 +783,8 @@ fn is_animated_image(path: &std::path::Path) -> bool {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    #[cfg(feature = "audio")]
+    use test_case::test_case;
 
     #[test]
     fn can_fill_placeholders_in_path_with_match() {
@@ -1137,5 +1170,27 @@ mod tests {
 
         let text_path = StrictPath::from(dir.path().join("notes.txt"));
         assert_eq!(None, Media::identify(&text_path));
+    }
+
+    #[cfg(feature = "audio")]
+    #[test_case("sample.aac", &[0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC], true ; "aac")]
+    #[test_case("sample.aiff", b"FORM\x00\x00\x00\x04AIFF", true ; "aiff")]
+    #[test_case("sample.aifc", b"FORM\x00\x00\x00\x04AIFC", true ; "aifc")]
+    #[test_case("sample.caf", b"caff\x00\x01\x00\x00", true ; "caf")]
+    #[test_case("sample_caf_no_ext", b"caff\x00\x01\x00\x00", true ; "caf_no_ext")]
+    #[test_case("book.m4b", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", true ; "m4b")]
+    #[test_case("ring.m4r", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", true ; "m4r")]
+    #[test_case("track.mka", b"\x1A\x45\xDF\xA3\x93\x42\x82\x88matroska", true ; "mka")]
+    #[test_case("track.weba", b"\x1A\x45\xDF\xA3\x93\x42\x82\x84webm", true ; "weba")]
+    #[test_case("sample.mp1", &[0xFF, 0xFF, 0x00, 0x00], true ; "mp1")]
+    #[test_case("sample.mp2", &[0xFF, 0xFD, 0x00, 0x00], true ; "mp2")]
+    #[test_case("sample.ogg", b"OggS\x00\x02\x00\x00", true ; "ogg")]
+    #[test_case("sample.oga", b"OggS\x00\x02\x00\x00", true ; "oga")]
+    #[test_case("video.ogv", b"OggS\x00\x02\x00\x00", false ; "ogv_not_audio")]
+    fn identifies_extra_audio_formats(name: &str, bytes: &[u8], expected: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        write_file(&dir, name, bytes);
+        let path = StrictPath::from(dir.path().join(name));
+        assert_eq!(expected, matches!(Media::identify(&path), Some(Media::Audio { .. })));
     }
 }
