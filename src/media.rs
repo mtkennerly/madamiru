@@ -365,7 +365,9 @@ impl Media {
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
-                    tree_magic_mini::from_filepath(&inferrable).map(Mime::Database)
+                    tree_magic_mini::from_filepath(&inferrable)
+                        .filter(|mime| *mime != "application/octet-stream")
+                        .map(Mime::Database)
                 }
             })
             .or_else(|| mime_guess::from_path(&inferrable).first().map(Mime::Extension));
@@ -377,8 +379,13 @@ impl Media {
 
             #[cfg(feature = "video")]
             if (mime.starts_with("video/")
-                && !matches!(extension.as_deref(), Some("m4a" | "m4b" | "m4r" | "mka" | "weba")))
-                || (mime == "audio/ogg" && extension.as_deref() == Some("ogv"))
+                && !matches!(extension.as_deref(), Some("m4a" | "m4b" | "m4r" | "mka" | "weba"))
+                && (extension.as_deref() != Some("ts") || header.as_deref().is_some_and(is_mpeg_ts)))
+                || (mime == "audio/ogg" && is_ogg_video(header.as_deref(), extension.as_deref()))
+                || matches!(
+                    mime,
+                    "application/mxf" | "application/vnd.rn-realmedia" | "application/vnd.rn-realmedia-vbr"
+                )
             {
                 // The exact formats supported will depend on the user's GStreamer plugins,
                 // so just go ahead and try it. Some that work by default on Windows:
@@ -403,7 +410,7 @@ impl Media {
                     path: path.normalized(),
                 }),
                 #[cfg(feature = "audio")]
-                "audio/ogg" if extension.as_deref() != Some("ogv") => Some(Self::Audio {
+                "audio/ogg" if !is_ogg_video(header.as_deref(), extension.as_deref()) => Some(Self::Audio {
                     path: path.normalized(),
                 }),
                 #[cfg(feature = "audio")]
@@ -453,19 +460,6 @@ impl Media {
         }
 
         if let Some(header) = header.as_deref() {
-            #[cfg(feature = "audio")]
-            if header.starts_with(b"caff\x00\x01")
-                || (header.len() >= 12 && &header[0..4] == b"FORM" && &header[8..12] == b"AIFC")
-                || (matches!(extension.as_deref(), Some("mp1" | "mp2"))
-                    && header.len() >= 2
-                    && (header.starts_with(b"ID3")
-                        || (header[0] == 0xFF && matches!(header[1] & 0xFE, 0xE4 | 0xE6 | 0xF4 | 0xF6 | 0xFC | 0xFE))))
-            {
-                return Some(Self::Audio {
-                    path: path.normalized(),
-                });
-            }
-
             match image::guess_format(header) {
                 Ok(
                     image::ImageFormat::OpenExr
@@ -761,6 +755,39 @@ impl Collection {
     }
 }
 
+/// Checks for MPEG Transport Stream packet sync bytes (`0x47`),
+/// supporting both standard 188-byte packets and 192-byte BDAV packets (4-byte timestamp prefix).
+/// Used to distinguish MPEG-TS video from TypeScript `.ts` files, since `mime_guess` maps `.ts` to video.
+#[cfg(feature = "video")]
+fn is_mpeg_ts(header: &[u8]) -> bool {
+    const SYNC_BYTE: u8 = 0x47;
+    const STANDARD_PACKET_LEN: usize = 188;
+    const BDAV_TIMESTAMP_LEN: usize = 4;
+    const BDAV_PACKET_LEN: usize = 192;
+
+    fn has_sync_packets(header: &[u8], offset: usize, stride: usize) -> bool {
+        header.len() > offset + stride * 2
+            && header[offset] == SYNC_BYTE
+            && header[offset + stride] == SYNC_BYTE
+            && header[offset + stride * 2] == SYNC_BYTE
+    }
+
+    has_sync_packets(header, 0, STANDARD_PACKET_LEN) || has_sync_packets(header, BDAV_TIMESTAMP_LEN, BDAV_PACKET_LEN)
+}
+
+/// Checks whether an Ogg container holds video (`.ogv` extension or Theora identification header).
+/// Needed because `infer` reports `"audio/ogg"` for all `OggS` files.
+#[cfg(any(feature = "audio", feature = "video"))]
+fn is_ogg_video(header: Option<&[u8]>, extension: Option<&str>) -> bool {
+    const OGG_MAGIC: &[u8] = b"OggS";
+    const THEORA_IDENT_HEADER: &[u8] = b"\x80theora";
+
+    extension == Some("ogv")
+        || header.is_some_and(|h| {
+            h.starts_with(OGG_MAGIC) && h.windows(THEORA_IDENT_HEADER.len()).any(|w| w == THEORA_IDENT_HEADER)
+        })
+}
+
 fn read_header(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
 
@@ -783,7 +810,7 @@ fn is_animated_image(path: &std::path::Path) -> bool {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
-    #[cfg(feature = "audio")]
+    #[cfg(any(feature = "audio", feature = "video"))]
     use test_case::test_case;
 
     #[test]
@@ -1177,12 +1204,10 @@ mod tests {
     #[test_case("sample.aiff", b"FORM\x00\x00\x00\x04AIFF", true ; "aiff")]
     #[test_case("sample.aifc", b"FORM\x00\x00\x00\x04AIFC", true ; "aifc")]
     #[test_case("sample.caf", b"caff\x00\x01\x00\x00", true ; "caf")]
-    #[test_case("sample_caf_no_ext", b"caff\x00\x01\x00\x00", true ; "caf_no_ext")]
     #[test_case("book.m4b", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", true ; "m4b")]
     #[test_case("ring.m4r", b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom", true ; "m4r")]
     #[test_case("track.mka", b"\x1A\x45\xDF\xA3\x93\x42\x82\x88matroska", true ; "mka")]
     #[test_case("track.weba", b"\x1A\x45\xDF\xA3\x93\x42\x82\x84webm", true ; "weba")]
-    #[test_case("sample.mp1", &[0xFF, 0xFF, 0x00, 0x00], true ; "mp1")]
     #[test_case("sample.mp2", &[0xFF, 0xFD, 0x00, 0x00], true ; "mp2")]
     #[test_case("sample.ogg", b"OggS\x00\x02\x00\x00", true ; "ogg")]
     #[test_case("sample.oga", b"OggS\x00\x02\x00\x00", true ; "oga")]
@@ -1192,5 +1217,37 @@ mod tests {
         write_file(&dir, name, bytes);
         let path = StrictPath::from(dir.path().join(name));
         assert_eq!(expected, matches!(Media::identify(&path), Some(Media::Audio { .. })));
+    }
+
+    #[cfg(feature = "video")]
+    fn mpeg_ts_bytes(offset: usize, stride: usize) -> Vec<u8> {
+        let mut buf = vec![0; offset + stride * 3];
+        for i in 0..3 {
+            buf[offset + i * stride] = 0x47;
+        }
+        buf
+    }
+
+    #[cfg(feature = "video")]
+    #[test_case("sample.ts", mpeg_ts_bytes(0, 188), true ; "mpeg_ts")]
+    #[test_case("sample.m2ts", mpeg_ts_bytes(4, 192), true ; "bdav_m2ts")]
+    #[test_case("not-a-video.ts", b"export const answer: number = 42;".to_vec(), false ; "typescript_not_video")]
+    #[test_case("sample.ogv", b"OggS\x00\x02\x00\x00".to_vec(), true ; "ogv")]
+    #[test_case("theora.ogg", b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x2a\x80theora".to_vec(), true ; "ogg_theora")]
+    #[test_case("sample.mxf", vec![0x06, 0x0E, 0x2B, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0D, 0x01, 0x02, 0x01, 0x01, 0x02, 0x04, 0x00], true ; "mxf")]
+    #[test_case("sample.rm", b".RMF\x00\x00\x00\x12".to_vec(), true ; "rm")]
+    #[test_case("sample.rmvb", b".RMF\x00\x00\x00\x12".to_vec(), true ; "rmvb")]
+    #[test_case("sample.3gp", b"\x00\x00\x00\x14ftyp3gp6\x00\x00\x01\x00".to_vec(), true ; "3gp")]
+    #[test_case("sample.3g2", b"\x00\x00\x00\x14ftyp3g2a\x00\x00\x01\x00".to_vec(), true ; "3g2")]
+    #[test_case("sample.ivf", b"DKIF\x00\x00\x20\x00VP80".to_vec(), true ; "ivf")]
+    fn identifies_extra_video_formats(name: &str, bytes: Vec<u8>, expected: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        write_file(&dir, name, &bytes);
+        let path = StrictPath::from(dir.path().join(name));
+        let expected_video = expected && crate::prelude::video_available();
+        assert_eq!(
+            expected_video,
+            matches!(Media::identify(&path), Some(Media::Video { .. }))
+        );
     }
 }

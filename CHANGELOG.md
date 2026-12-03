@@ -4,6 +4,7 @@
   * Support for new audio formats: AAC, AIFF, CAF, M4B, MKA, MP2, Ogg, and WebA.
   * Support for new static image formats: AVIF, Farbfeld, HDR, JPEG XL, OpenEXR, PNM, QOI, and TGA.
   * Support for new animated image formats: AVIF, JPEG XL, and WebP images.
+  * Improved detection for additional video formats: 3GP, IVF, M2TS, MXF, OGV, RealMedia, and TS.
   * Visualizers for audio files, including 9 built-in shaders
     and support to provide your own custom shaders in WGSL.
   * You can now set a source to sequential mode rather than random.
@@ -15,6 +16,7 @@
     Previously, it would just crash because of missing DLLs.
   * The light theme is now less blinding.
 * Fixed:
+  * TypeScript (`.ts`) files are no longer misidentified as MPEG-TS video.
   * Previously, the first media selected would tend to be the same
     due to the order in which the application would scan your files.
     Now, the scan order is properly randomized (excluding sequential sources).
