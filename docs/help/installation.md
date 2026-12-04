@@ -1,9 +1,7 @@
 # Installation
 ## Requirements
 * Madamiru is available for Windows, Linux, and Mac.
-* For the best performance, your system should support one of DirectX, Vulkan, or Metal.
-  For other systems, Madamiru will use a fallback software renderer,
-  or you can also activate the software renderer by setting the `ICED_BACKEND` environment variable to `tiny-skia`.
+* Your system should support one of DirectX, Vulkan, or Metal.
 * You'll also need to install [GStreamer](https://gstreamer.freedesktop.org/download),
   which is a framework that provides various video codecs.
 

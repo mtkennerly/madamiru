@@ -14,6 +14,8 @@ You can configure different kinds of sources:
 
 Tips:
 
+* Each source can be set to random (default) or sequential playback order using the toggle button
+  next to the source. Sequential sources play media in path/name order.
 * Relative paths are supported and resolve to the current working directory.
 * Sources may begin with a `<playlist>` placeholder,
   which resolves to the location of the active playlist.

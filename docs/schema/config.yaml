@@ -12,6 +12,9 @@ properties:
       muted: false
       pause_on_unfocus: false
       synchronized: false
+      visualizer:
+        disabled: []
+        mode: random
       volume: 1.0
   release:
     $ref: "#/$defs/Release"
@@ -80,6 +83,12 @@ $defs:
         description: Whether to synchronize play/pause/seek events in media of the same category.
         type: boolean
         default: false
+      visualizer:
+        description: Audio visualizer settings.
+        $ref: "#/$defs/Visualizer"
+        default:
+          disabled: []
+          mode: random
       volume:
         description: "Volume level when not muted. 1.0 is 100%, 0.01 is 1%."
         type: number
@@ -134,3 +143,56 @@ $defs:
       theme:
         $ref: "#/$defs/Theme"
         default: dark
+  Visualizer:
+    description: Audio visualizer settings.
+    type: object
+    properties:
+      disabled:
+        type: array
+        default: []
+        items:
+          $ref: "#/$defs/VisualizerEffect"
+        uniqueItems: true
+      mode:
+        $ref: "#/$defs/VisualizerMode"
+        default: random
+      theme:
+        anyOf:
+          - $ref: "#/$defs/Theme"
+          - type: "null"
+  VisualizerEffect:
+    description: An individual audio visualizer effect.
+    oneOf:
+      - type: string
+        enum:
+          - chladni_plate
+          - chromagram_astrolabe
+          - liquid_marbling
+          - phosphor_vectorscope
+          - pillar_spectrum
+          - ridgeline_terrain
+          - shimmer_lattice
+          - tectonic_mosaic
+          - wave_pool
+      - description: "User-supplied visualizer identified by its filename including extension (e.g. `my_shader.wgsl`)."
+        type: object
+        properties:
+          custom:
+            type: string
+        additionalProperties: false
+        required:
+          - custom
+  VisualizerMode:
+    description: How the visualizer chooses which effect to run.
+    oneOf:
+      - type: string
+        enum:
+          - "off"
+          - random
+      - type: object
+        properties:
+          fixed:
+            $ref: "#/$defs/VisualizerEffect"
+        additionalProperties: false
+        required:
+          - fixed

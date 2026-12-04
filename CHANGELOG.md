@@ -1,12 +1,12 @@
-## Unreleased
+## v0.7.0 (2026-12-04)
 
 * Added:
   * Support for new audio formats: AAC, AIFF, CAF, M4B, MKA, MP2, Ogg, and WebA.
   * Support for new static image formats: AVIF, Farbfeld, HDR, JPEG XL, OpenEXR, PNM, QOI, and TGA.
   * Support for new animated image formats: AVIF, JPEG XL, and WebP images.
   * Improved detection for additional video formats: 3GP, IVF, M2TS, MXF, OGV, RealMedia, and TS.
-  * Visualizers for audio files, including 9 built-in shaders
-    and support to provide your own custom shaders in WGSL.
+  * Visualizers for audio files, including 9 built-in visualizers
+    and support to provide your own custom ones in WGSL.
   * You can now set a source to sequential mode rather than random.
     Any media from that source will be played in path/name order.
     On the CLI, you can also pass `--order sequential`.

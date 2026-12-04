@@ -4,18 +4,21 @@ that can automatically shuffle multiple videos, images, and songs at once in a g
 
 ## Features
 * Customizable layout with multiple groups of dynamically selected media
+* Audio visualizers (9 built-in, plus support for [custom ones in WGSL](/docs/help/visualizers.md))
 * Video formats: AVI, M4V, MKV, MOV, MP4, WebM,
   plus any others supported by [GStreamer](https://gstreamer.freedesktop.org)
-* Audio formats:<!-- AAC, AIFF, CAF,--> FLAC, M4A,<!-- M4B, MKA, MP2,--> MP3,<!-- Ogg,--> Opus, WAV<!--, WebA-->
-* Image formats:<!-- AVIF,--> BMP,<!-- Farbfeld,--> GIF,<!-- HDR,--> ICO, JPEG,<!-- JPEG XL, OpenEXR,--> PNG,<!-- PNM, QOI,--> SVG,<!-- TGA,--> TIFF, WebP
-* Animated image formats: APNG, <!-- AVIF, --> GIF <!--, JPEG XL, WebP -->
+* Audio formats: AAC, AIFF, CAF, FLAC, M4A, M4B, MKA, MP2, MP3, Ogg, Opus, WAV, WebA
+* Image formats: AVIF, BMP, Farbfeld, GIF, HDR, ICO, JPEG, JPEG XL, OpenEXR, PNG, PNM, QOI, SVG, TGA, TIFF, WebP
+* Animated image formats: APNG, AVIF, GIF, JPEG XL, WebP
 * Subtitles are supported within MKV (but not as separate files)
 
 If you'd like to help translate Madamiru into other languages,
 [check out the Crowdin project](https://crowdin.com/project/madamiru).
 
 ## Demo
-> ![GUI demo](docs/demo-gui.gif)
+| video shuffle                       | audio visualizers                             |
+| ----------------------------------- | --------------------------------------------- |
+| ![GUI demo](docs/demo-shuffle.webp) | ![Visualizer demo](docs/demo-visualizer.webp) |
 
 ## Installation
 Download the executable for Windows, Linux, or Mac from the
@@ -43,6 +46,7 @@ Note:
 Detailed help documentation is available for several topics.
 
 ### General
+* [Audio visualizers](/docs/help/audio-visualizers.md)
 * [Keyboard controls](/docs/help/keyboard-controls.md)
 * [Media sources](/docs/help/media-sources.md)
 

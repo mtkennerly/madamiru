@@ -9,7 +9,6 @@
     Try running `flatpak run --nosocket=fallback-x11 --socket=x11 com.mtkennerly.madamiru`.
 * The GUI won't launch.
   * There may be an issue with your graphics drivers/support.
-    Try using the software renderer instead by setting the `ICED_BACKEND` environment variable to `tiny-skia`.
   * Try forcing the application to use your dedicated GPU instead of the integrated graphics.
     One way to do this is by setting the `WGPU_POWER_PREF` environment variable to `high`.
     Alternatively, on Windows 11, go to: Settings app -> System -> Display -> Graphics.
@@ -35,6 +34,8 @@
 * When I try to play an audio file, it says `Unable to determine media duration` or `end of stream`.
   * This means that the audio backend was unable to handle the file.
     Please check back over time as support for more files may be added/improved
+* Videos and audio visualizers are blank.
+  * This can happen if you have enabled the software renderer mode (`ICED_BACKEND=tiny-skia`).
 
 ## Environment variables on Windows
 Some of the instructions above mention setting environment variables.

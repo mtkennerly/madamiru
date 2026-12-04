@@ -23,6 +23,9 @@ Options:
           Use configuration found in DIRECTORY
       --glob <GLOB>
           Glob patterns to load
+      --order <ORDER>
+          Playback order for any sources specified [default: random] [possible values: random,
+          sequential]
   -h, --help
           Print help
   -V, --version

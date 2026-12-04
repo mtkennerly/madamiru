@@ -10,7 +10,7 @@
 // - `// @vis particles: <count>`  enable GPU compute particles with custom count (1..=500000)
 //
 // Conventions:
-// - The `vis_` and `VIS_` identifier prefixes are reserved by this header.
+// - The `Vis`, `vis_`, and `VIS_` identifier prefixes are reserved by this header.
 // - `fs_main` output is blitted with alpha blending: return `alpha = 1.0` for opaque output
 //   (lower alpha blends over the application background).
 // - Spectral and loudness values (`bass`, `mids`, `treble`, `rms`, `energy_smooth`,

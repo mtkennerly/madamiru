@@ -82,12 +82,12 @@ impl Language {
     fn completion(&self) -> u8 {
         match self {
             Self::English => 100,
-            Self::French => 2,
-            Self::German => 2,
-            Self::Italian => 98,
-            Self::Polish => 91,
-            Self::PortugueseBrazilian => 91,
-            Self::Spanish => 91,
+            Self::French => 1,
+            Self::German => 1,
+            Self::Italian => 79,
+            Self::Polish => 73,
+            Self::PortugueseBrazilian => 73,
+            Self::Spanish => 73,
         }
     }
 }

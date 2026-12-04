@@ -52,6 +52,8 @@ $defs:
         default: []
         items:
           $ref: "#/$defs/Source"
+      visualizer:
+        $ref: "#/$defs/VisualizerOverride"
   Layout:
     oneOf:
       - type: object
@@ -94,6 +96,8 @@ $defs:
           path:
             type: object
             properties:
+              order:
+                $ref: "#/$defs/SourceOrder"
               path:
                 $ref: "#/$defs/FilePath"
             required:
@@ -106,6 +110,8 @@ $defs:
           glob:
             type: object
             properties:
+              order:
+                $ref: "#/$defs/SourceOrder"
               pattern:
                 type: string
             required:
@@ -113,6 +119,11 @@ $defs:
         additionalProperties: false
         required:
           - glob
+  SourceOrder:
+    type: string
+    enum:
+      - random
+      - sequential
   Split:
     type: object
     properties:
@@ -146,3 +157,56 @@ $defs:
     enum:
       - horizontal
       - vertical
+  Theme:
+    description: Visual theme.
+    type: string
+    enum:
+      - light
+      - dark
+  VisualizerEffect:
+    description: An individual audio visualizer effect.
+    oneOf:
+      - type: string
+        enum:
+          - chladni_plate
+          - chromagram_astrolabe
+          - liquid_marbling
+          - phosphor_vectorscope
+          - pillar_spectrum
+          - ridgeline_terrain
+          - shimmer_lattice
+          - tectonic_mosaic
+          - wave_pool
+      - description: "User-supplied visualizer identified by its filename including extension (e.g. `my_shader.wgsl`)."
+        type: object
+        properties:
+          custom:
+            type: string
+        additionalProperties: false
+        required:
+          - custom
+  VisualizerMode:
+    description: How the visualizer chooses which effect to run.
+    oneOf:
+      - type: string
+        enum:
+          - "off"
+          - random
+      - type: object
+        properties:
+          fixed:
+            $ref: "#/$defs/VisualizerEffect"
+        additionalProperties: false
+        required:
+          - fixed
+  VisualizerOverride:
+    type: object
+    properties:
+      mode:
+        anyOf:
+          - $ref: "#/$defs/VisualizerMode"
+          - type: "null"
+      theme:
+        anyOf:
+          - $ref: "#/$defs/Theme"
+          - type: "null"
