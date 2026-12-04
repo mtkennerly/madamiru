@@ -5,7 +5,7 @@ use iced::{
     widget::{self, shader},
 };
 
-use super::fft::{CHROMA_LEN, HISTORY_LEN, SPECTRUM_HISTORY_SIZE, Spectrum};
+use super::fft::{CHROMA_LEN, HISTORY_LEN, SPECTRUM_HISTORY_SIZE, Spectrum, SpectrumLiveness};
 use crate::{
     gui::{common::Message, style::Theme},
     resource::{
@@ -169,7 +169,8 @@ impl Visualizer {
 
 #[derive(Debug)]
 pub struct VisualizerPrimitive {
-    id: u64,
+    id: u128,
+    liveness: SpectrumLiveness,
     effect: VisualizerEffect,
     custom_source: Option<Arc<str>>,
     custom_generation: u64,
@@ -215,6 +216,7 @@ impl<Message> shader::Program<Message> for Visualizer {
 
         VisualizerPrimitive {
             id: self.spectrum.id(),
+            liveness: self.spectrum.liveness(),
             effect: self.effect.clone(),
             custom_source: self.custom_source.clone(),
             custom_generation: self.custom_generation,
@@ -362,7 +364,14 @@ impl shader::Primitive for VisualizerPrimitive {
         let particle_layout = pipeline.particle_bind_group_layout.clone();
         let sampler = pipeline.sampler.clone();
 
-        let instance = pipeline.get_or_create_instance(self.id, &self.effect, device, physical_width, physical_height);
+        let instance = pipeline.get_or_create_instance(
+            self.id,
+            &self.liveness,
+            &self.effect,
+            device,
+            physical_width,
+            physical_height,
+        );
 
         // Lazily allocate or resize particle buffer when using a particle shader.
         if let Some(count) = particle_count
@@ -578,6 +587,8 @@ impl shader::Primitive for VisualizerPrimitive {
             instance.particle_needs_clear = false;
             instance.needs_redraw = false;
         }
+
+        pipeline.instances.retain(|_, inst| inst.liveness.is_alive());
     }
 
     fn draw(&self, pipeline: &Self::Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
@@ -596,6 +607,7 @@ impl shader::Primitive for VisualizerPrimitive {
 }
 
 pub struct InstanceBuffers {
+    liveness: SpectrumLiveness,
     uniform_buffer: wgpu::Buffer,
     audio_buffer: wgpu::Buffer,
     textures: [wgpu::Texture; 2],
@@ -623,7 +635,7 @@ pub struct VisualizerPipeline {
     max_compute_workgroups_per_dimension: u32,
     max_storage_buffer_binding_size: u64,
     sampler: wgpu::Sampler,
-    instances: HashMap<(u64, VisualizerEffect), InstanceBuffers>,
+    instances: HashMap<(u128, VisualizerEffect), InstanceBuffers>,
     custom_generation: u64,
 }
 
@@ -855,7 +867,8 @@ impl VisualizerPipeline {
 
     pub fn get_or_create_instance(
         &mut self,
-        id: u64,
+        id: u128,
+        liveness: &SpectrumLiveness,
         effect: &VisualizerEffect,
         device: &wgpu::Device,
         phys_width: u32,
@@ -952,6 +965,7 @@ impl VisualizerPipeline {
             let blit_bg1 = make_blit_bg(&view1);
 
             InstanceBuffers {
+                liveness: liveness.clone(),
                 uniform_buffer,
                 audio_buffer,
                 textures: [tex0, tex1],

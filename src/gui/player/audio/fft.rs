@@ -1,7 +1,8 @@
+use rand::RngExt;
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 
 /// Number of frequency bins exposed to the visualizer.
@@ -89,7 +90,18 @@ pub struct SpectrumSnapshot {
 /// Shared spectrum data that the audio thread writes and the GUI reads.
 #[derive(Clone, Debug)]
 pub struct Spectrum {
+    id: u128,
     inner: Arc<Mutex<SpectrumInner>>,
+}
+
+/// Non-owning liveness probe for a `Spectrum` instance.
+#[derive(Clone, Debug)]
+pub struct SpectrumLiveness(Weak<Mutex<SpectrumInner>>);
+
+impl SpectrumLiveness {
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +149,7 @@ impl Spectrum {
     pub fn new(seed: f32, sample_rate: u32) -> Self {
         let history = VecDeque::from(vec![[0.0f32; 4]; HISTORY_LEN]);
         Self {
+            id: rand::rng().random(),
             inner: Arc::new(Mutex::new(SpectrumInner {
                 sample_rate,
                 bins: vec![0.0f32; BINS],
@@ -173,9 +186,13 @@ impl Spectrum {
         }
     }
 
-    /// Returns a unique identifier for this spectrum based on its underlying Arc pointer.
-    pub fn id(&self) -> u64 {
-        Arc::as_ptr(&self.inner) as usize as u64
+    /// Returns a unique random identifier for this spectrum instance.
+    pub fn id(&self) -> u128 {
+        self.id
+    }
+
+    pub fn liveness(&self) -> SpectrumLiveness {
+        SpectrumLiveness(Arc::downgrade(&self.inner))
     }
 
     pub fn set_seed(&self, seed: f32) {
@@ -571,5 +588,23 @@ impl FftEngine {
         }
 
         mags
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spectrum_has_unique_ids_and_tracks_liveness() {
+        let a = Spectrum::new(0.25, 48_000);
+        let b = Spectrum::new(0.25, 48_000);
+        assert_ne!(a.id(), b.id());
+        assert_eq!(a.id(), a.clone().id());
+
+        let liveness = a.liveness();
+        assert!(liveness.is_alive());
+        drop(a);
+        assert!(!liveness.is_alive());
     }
 }
