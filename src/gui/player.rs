@@ -588,6 +588,18 @@ impl Player {
         let _ = next;
     }
 
+    pub fn prune_visualizer_overrides(&mut self, custom_visualizers: &CustomVisualizers) {
+        #[cfg(feature = "audio")]
+        if let Self::Audio {
+            visualizer_overrides, ..
+        } = self
+        {
+            visualizer_overrides.retain(|effect| custom_visualizers.is_available(effect));
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = custom_visualizers;
+    }
+
     pub fn swap_media(
         &mut self,
         media: &Media,

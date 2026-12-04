@@ -164,6 +164,13 @@ impl CustomVisualizers {
         self.entries.contains_key(id)
     }
 
+    pub fn is_available(&self, effect: &VisualizerEffect) -> bool {
+        match effect {
+            VisualizerEffect::Custom(name) => self.contains(name),
+            _ => true,
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<Arc<str>> {
         self.entries.get(id).map(|entry| entry.source.clone())
     }

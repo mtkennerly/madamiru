@@ -211,13 +211,6 @@ impl Visualizer {
         !self.disabled.contains(effect)
     }
 
-    fn is_effect_available(effect: &VisualizerEffect, custom: &CustomVisualizers) -> bool {
-        match effect {
-            VisualizerEffect::Custom(name) => custom.contains(name),
-            _ => true,
-        }
-    }
-
     /// Returns all enabled, currently available visualizer effects (built-ins + loaded custom visualizers).
     pub fn enabled_effects(&self, custom: &CustomVisualizers) -> Vec<VisualizerEffect> {
         custom
@@ -231,7 +224,7 @@ impl Visualizer {
     pub fn pick_effect(&self, mode: &VisualizerMode, custom: &CustomVisualizers) -> Option<VisualizerEffect> {
         match mode {
             VisualizerMode::Off => None,
-            VisualizerMode::Fixed(fixed) => Self::is_effect_available(fixed, custom).then(|| fixed.clone()),
+            VisualizerMode::Fixed(fixed) => custom.is_available(fixed).then(|| fixed.clone()),
             VisualizerMode::Random => self.pick_random(custom),
         }
     }
@@ -247,11 +240,9 @@ impl Visualizer {
     ) -> Option<VisualizerEffect> {
         match mode {
             VisualizerMode::Off => None,
-            VisualizerMode::Fixed(fixed) => Self::is_effect_available(fixed, custom).then(|| fixed.clone()),
+            VisualizerMode::Fixed(fixed) => custom.is_available(fixed).then(|| fixed.clone()),
             VisualizerMode::Random => match current {
-                Some(effect) if Self::is_effect_available(effect, custom) && self.is_effect_enabled(effect) => {
-                    Some(effect.clone())
-                }
+                Some(effect) if custom.is_available(effect) && self.is_effect_enabled(effect) => Some(effect.clone()),
                 _ => self.pick_random(custom),
             },
         }

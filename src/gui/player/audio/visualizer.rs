@@ -329,8 +329,10 @@ impl shader::Primitive for VisualizerPrimitive {
         bounds: &iced::Rectangle,
         viewport: &shader::Viewport,
     ) {
-        let physical_width = (bounds.width * viewport.scale_factor()).round().max(1.0) as u32;
-        let physical_height = (bounds.height * viewport.scale_factor()).round().max(1.0) as u32;
+        let scale_factor = viewport.scale_factor();
+        let max_dim = pipeline.max_texture_dimension_2d as f32;
+        let physical_width = (bounds.width * scale_factor).round().clamp(1.0, max_dim) as u32;
+        let physical_height = (bounds.height * scale_factor).round().clamp(1.0, max_dim) as u32;
 
         if pipeline.custom_generation != self.custom_generation {
             pipeline.shaders.retain(|effect, _| !effect.is_custom());
@@ -493,12 +495,8 @@ impl shader::Primitive for VisualizerPrimitive {
             instance.needs_redraw = true;
         }
 
-        let scale_factor = viewport.scale_factor();
-        let physical_width = bounds.width * scale_factor;
-        let physical_height = bounds.height * scale_factor;
-
         let uniform_copy = Uniforms {
-            size: [physical_width, physical_height],
+            size: [physical_width as f32, physical_height as f32],
             dt: self.uniforms.dt.min(1.0 / 30.0),
             frame: instance.frame_counter,
             scale_factor,
@@ -634,6 +632,7 @@ pub struct VisualizerPipeline {
     particle_bind_group_layout: Option<wgpu::BindGroupLayout>,
     max_compute_workgroups_per_dimension: u32,
     max_storage_buffer_binding_size: u64,
+    max_texture_dimension_2d: u32,
     sampler: wgpu::Sampler,
     instances: HashMap<(u128, VisualizerEffect), InstanceBuffers>,
     custom_generation: u64,
@@ -1161,6 +1160,7 @@ impl shader::Pipeline for VisualizerPipeline {
             particle_bind_group_layout,
             max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
             max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
+            max_texture_dimension_2d: limits.max_texture_dimension_2d.max(1),
             sampler,
             instances: HashMap::new(),
             custom_generation: 0,
