@@ -228,17 +228,11 @@ impl Visualizer {
     }
 
     /// Picks a visualizer effect for a player or track based on the resolved mode.
-    pub fn pick_effect(
-        &self,
-        mode: &VisualizerMode,
-        seed: f32,
-        custom: &CustomVisualizers,
-    ) -> Option<VisualizerEffect> {
+    pub fn pick_effect(&self, mode: &VisualizerMode, custom: &CustomVisualizers) -> Option<VisualizerEffect> {
         match mode {
             VisualizerMode::Off => None,
             VisualizerMode::Fixed(fixed) => Self::is_effect_available(fixed, custom).then(|| fixed.clone()),
             VisualizerMode::Random => self.pick_random(custom),
-            VisualizerMode::Deterministic => self.pick_deterministic(seed, custom),
         }
     }
 
@@ -248,7 +242,6 @@ impl Visualizer {
     pub fn reconcile_effect(
         &self,
         mode: &VisualizerMode,
-        seed: f32,
         current: Option<&VisualizerEffect>,
         custom: &CustomVisualizers,
     ) -> Option<VisualizerEffect> {
@@ -261,7 +254,6 @@ impl Visualizer {
                 }
                 _ => self.pick_random(custom),
             },
-            VisualizerMode::Deterministic => self.pick_deterministic(seed, custom),
         }
     }
 
@@ -272,15 +264,6 @@ impl Visualizer {
             return None;
         }
         let idx = rand::rng().random_range(0..pool.len());
-        Some(pool[idx].clone())
-    }
-
-    fn pick_deterministic(&self, seed: f32, custom: &CustomVisualizers) -> Option<VisualizerEffect> {
-        let pool = self.enabled_effects(custom);
-        if pool.is_empty() {
-            return None;
-        }
-        let idx = ((seed.clamp(0.0, 0.999_999) * pool.len() as f32) as usize) % pool.len();
         Some(pool[idx].clone())
     }
 }
@@ -373,7 +356,6 @@ pub enum VisualizerMode {
     Fixed(VisualizerEffect),
     #[default]
     Random,
-    Deterministic,
 }
 
 impl VisualizerMode {
@@ -381,7 +363,6 @@ impl VisualizerMode {
         Self::Off,
         Self::Fixed(VisualizerEffect::PhosphorVectorscope),
         Self::Random,
-        Self::Deterministic,
     ];
 
     pub fn normalized(&self) -> Self {
@@ -398,7 +379,6 @@ impl ToString for VisualizerMode {
             Self::Off => lang::state::off(),
             Self::Fixed(_) => lang::state::fixed(),
             Self::Random => lang::state::random(),
-            Self::Deterministic => lang::state::deterministic(),
         }
     }
 }

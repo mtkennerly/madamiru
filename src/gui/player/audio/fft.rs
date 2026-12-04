@@ -178,6 +178,12 @@ impl Spectrum {
         Arc::as_ptr(&self.inner) as usize as u64
     }
 
+    pub fn set_seed(&self, seed: f32) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.seed = seed;
+        }
+    }
+
     /// Called from the audio callback thread with raw FFT magnitudes and a tail
     /// of raw stereo PCM samples (in [-1, 1]) for the time-domain waveform view.
     pub fn update(&self, mags: &[f32], left_samples: &[f32], right_samples: &[f32], dt: f32) {

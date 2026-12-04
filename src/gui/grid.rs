@@ -180,12 +180,7 @@ impl Grid {
     pub fn sync_visualizers(&mut self, vis_config: &config::Visualizer, custom_visualizers: &CustomVisualizers) {
         let mode = self.visualizer.effective_mode(vis_config);
         for player in &mut self.players {
-            let picked = vis_config.reconcile_effect(
-                &mode,
-                player.track_seed(),
-                player.current_visualizer_effect(),
-                custom_visualizers,
-            );
+            let picked = vis_config.reconcile_effect(&mode, player.current_visualizer_effect(), custom_visualizers);
             player.set_visualizer_effect(picked);
         }
     }
@@ -557,7 +552,6 @@ impl Grid {
                         player::Update::VisualizerOverrideCleared => {
                             let picked = playback.visualizer.reconcile_effect(
                                 &playback.visualizer.mode,
-                                player.track_seed(),
                                 player.current_visualizer_effect(),
                                 custom_visualizers,
                             );

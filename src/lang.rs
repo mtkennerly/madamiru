@@ -544,10 +544,6 @@ pub mod state {
         translate("state-dark")
     }
 
-    pub fn deterministic() -> String {
-        translate("state-deterministic")
-    }
-
     pub fn fixed() -> String {
         translate("state-fixed")
     }

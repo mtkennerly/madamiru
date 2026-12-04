@@ -404,11 +404,9 @@ impl Player {
             #[cfg(feature = "audio")]
             Media::Audio { path } => match Self::load_audio(path, playback, Duration::from_millis(0)) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => {
-                    let visualizer_effect = playback.visualizer.pick_effect(
-                        &playback.visualizer.mode,
-                        spectrum.snapshot().seed,
-                        custom_visualizers,
-                    );
+                    let visualizer_effect = playback
+                        .visualizer
+                        .pick_effect(&playback.visualizer.mode, custom_visualizers);
 
                     Ok(Self::Audio {
                         media: media.clone(),
@@ -542,7 +540,7 @@ impl Player {
         let sample_buffer = Arc::new(std::sync::Mutex::new(audio::FftSampleBuffers::new()));
         let capture_source = audio::FftCaptureSource::new(source, sample_buffer.clone());
 
-        let seed = audio::calculate_seed(file.as_path());
+        let seed = audio::calculate_seed();
         let spectrum = audio::fft::Spectrum::new(seed, sample_rate);
         let fft_engine = Arc::new(std::sync::Mutex::new(audio::fft::FftEngine::new(1024, sample_rate)));
 
@@ -590,14 +588,6 @@ impl Player {
         let _ = next;
     }
 
-    pub fn track_seed(&self) -> f32 {
-        match self {
-            #[cfg(feature = "audio")]
-            Self::Audio { spectrum, .. } => spectrum.snapshot().seed,
-            _ => 0.0,
-        }
-    }
-
     pub fn swap_media(
         &mut self,
         media: &Media,
@@ -643,10 +633,13 @@ impl Player {
                 *position = Duration::ZERO;
             }
             #[cfg(feature = "audio")]
-            Self::Audio { sink, paused, .. } => {
+            Self::Audio {
+                sink, paused, spectrum, ..
+            } => {
                 let _ = sink.try_seek(Duration::ZERO);
                 *paused = false;
                 sink.play();
+                spectrum.set_seed(audio::calculate_seed());
             }
             #[cfg(feature = "video")]
             Self::Video {
@@ -892,6 +885,7 @@ impl Player {
                     if *looping {
                         let _ = sink.try_seek(Duration::from_millis(0));
                         sink.play();
+                        spectrum.set_seed(audio::calculate_seed());
                     } else {
                         return Some(Update::EndOfStream);
                     }

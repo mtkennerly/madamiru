@@ -91,7 +91,7 @@ struct VisUniforms {
     beat_phase: f32,
     // Argmax of `vis_audio.chroma` in 0..11 (0 = C, ..., 11 = B; -1 if silent).
     dominant_pitch: i32,
-    // Deterministic per-track seed in [0, 1).
+    // Per-track random seed in [0, 1).
     seed: f32,
 
     // Active UI theme background color (linear RGBA).

@@ -80,7 +80,6 @@ state-built-in = Built-in
 state-custom = Custom
 # This refers to the dark-colored theme.
 state-dark = Dark
-state-deterministic = Deterministic
 state-fixed = Fixed
 state-horizontal = Horizontal
 # This refers to the light-colored theme.

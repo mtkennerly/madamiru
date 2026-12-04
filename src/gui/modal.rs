@@ -326,7 +326,7 @@ impl Modal {
                     );
                 }
 
-                if matches!(vis_mode, VisualizerMode::Random | VisualizerMode::Deterministic) {
+                if vis_mode == VisualizerMode::Random {
                     vis_col = vis_col.push(text(lang::field(&lang::state::built_in())));
 
                     for effect in VisualizerEffect::ALL {

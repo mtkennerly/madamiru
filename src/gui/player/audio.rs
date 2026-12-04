@@ -30,47 +30,9 @@ use symphonia_adapter_libopus::OpusDecoder;
 const CAPTURE_BATCH_FRAMES: usize = 256;
 const MAX_LOCAL_FRAMES: usize = 2048;
 
-pub fn calculate_seed(path: &std::path::Path) -> f32 {
-    use std::io::{Read, Seek, SeekFrom};
-
-    const CHUNK: usize = 16 * 1024;
-    let Ok(mut f) = std::fs::File::open(path) else {
-        return 0.0;
-    };
-    let Ok(meta) = f.metadata() else {
-        return 0.0;
-    };
-    let len = meta.len();
-
-    // 64-bit FNV-1a (deterministic across Rust versions, zero dependencies)
-    let mut hash: u64 = 0xcbf29ce484222325;
-    let mix_bytes = |h: &mut u64, bytes: &[u8]| {
-        for &b in bytes {
-            *h ^= b as u64;
-            *h = h.wrapping_mul(0x100000001b3);
-        }
-    };
-
-    mix_bytes(&mut hash, &len.to_le_bytes());
-
-    let mut buf = [0u8; CHUNK];
-    let offsets: [u64; 3] = if len <= (CHUNK as u64) * 3 {
-        [0, 0, 0]
-    } else {
-        [0, (len / 2).saturating_sub((CHUNK / 2) as u64), len - CHUNK as u64]
-    };
-
-    let count = if len <= (CHUNK as u64) * 3 { 1 } else { 3 };
-    for &off in &offsets[..count] {
-        if f.seek(SeekFrom::Start(off)).is_ok()
-            && let Ok(n) = f.read(&mut buf)
-        {
-            mix_bytes(&mut hash, &buf[..n]);
-        }
-    }
-
-    // Map top 24 bits to [0.0, 1.0) so it fits cleanly in f32 precision
-    ((hash >> 40) as f32) / ((1u32 << 24) as f32)
+pub fn calculate_seed() -> f32 {
+    use rand::RngExt;
+    rand::rng().random()
 }
 
 pub struct CustomSymphoniaSource {
