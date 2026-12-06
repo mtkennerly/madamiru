@@ -4,7 +4,7 @@ that can automatically shuffle multiple videos, images, and songs at once in a g
 
 ## Features
 * Customizable layout with multiple groups of dynamically selected media
-* Audio visualizers (9 built-in, plus support for [custom ones in WGSL](/docs/help/visualizers.md))
+* Audio visualizers (9 built-in, plus support for [custom ones in WGSL](/docs/help/audio-visualizers.md))
 * Video formats: AVI, M4V, MKV, MOV, MP4, WebM,
   plus any others supported by [GStreamer](https://gstreamer.freedesktop.org)
 * Audio formats: AAC, AIFF, CAF, FLAC, M4A, M4B, MKA, MP2, MP3, Ogg, Opus, WAV, WebA
