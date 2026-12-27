@@ -206,6 +206,28 @@ fn maybe_detach_console(args: &Result<cli::parse::Cli, clap::Error>) -> Vec<&'st
     }
 }
 
+/// Load the config for GUI mode, offering to reset it to defaults if it is invalid.
+/// Returns `Ok(Some(config))` on success, `Ok(None)` if the user chose to exit,
+/// or `Err(error)` if archiving the invalid config failed.
+fn load_config_gui() -> Result<Option<resource::config::Config>, prelude::Error> {
+    use resource::{ResourceFile, SaveableResourceFile, config::Config};
+
+    let error = match Config::load() {
+        Ok(config) => return Ok(Some(config)),
+        Err(e) => e,
+    };
+
+    let msg = lang::confirm_reset_config(&error);
+    if !gui::confirm_reset_config(&msg) {
+        return Ok(None);
+    }
+
+    Config::archive_invalid().map_err(|e| prelude::Error::ConfigInvalid { why: e.to_string() })?;
+    let config = Config::default().initialize();
+    config.save();
+    Ok(Some(config))
+}
+
 fn main() {
     let mut failed = false;
     let args = cli::parse();
@@ -255,8 +277,21 @@ fn main() {
                 source.set_order(args.order);
             }
 
-            let flags = Flags { sources };
-            gui::run(flags);
+            match load_config_gui() {
+                Ok(Some(config)) => {
+                    let flags = Flags { sources };
+                    gui::run(flags, config);
+                }
+                Ok(None) => {
+                    failed = true;
+                }
+                Err(e) => {
+                    failed = true;
+                    let msg = lang::handle_error(&e);
+                    log::error!("{msg}");
+                    gui::show_error_dialog(&msg);
+                }
+            }
         }
         Some(sub) => {
             if let Err(e) = cli::run(sub) {

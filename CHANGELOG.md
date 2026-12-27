@@ -6,6 +6,8 @@
 * Changed:
   * The Mac download is now packaged as `Madamiru.app` for more standard integration.
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).
+  * When the config file is invalid, the application now asks whether to initialize default settings or exit.
+    Previously, it would automatically reset to default.
 * Fixed:
   * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
   * On Windows, RivaTuner Statistics Server (RTSS) no longer hooks into Madamiru to show its overlay by default.

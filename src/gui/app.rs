@@ -124,18 +124,10 @@ impl App {
         })
     }
 
-    pub fn new(flags: Flags) -> (Self, Task<Message>) {
+    pub fn new(flags: Flags, mut config: Config) -> (Self, Task<Message>) {
         let mut errors = vec![];
 
         let mut modals = vec![];
-        let mut config = match Config::load() {
-            Ok(x) => x,
-            Err(x) => {
-                errors.push(x);
-                let _ = Config::archive_invalid();
-                Config::default()
-            }
-        };
         let cache = Cache::load().unwrap_or_default().migrate_config(&mut config);
         lang::set(config.view.language);
 
@@ -1873,7 +1865,7 @@ mod tests {
             .replace(tmp.path().to_path_buf());
         let _reset = ResetConfigDir(prev);
 
-        let (mut app, _) = App::new(Flags::default());
+        let (mut app, _) = App::new(Flags::default(), Config::default());
         app.config.view.theme = config::Theme::Light;
         app.save_config();
         assert!(app.pending_save.contains_key(&SaveKind::Config));

@@ -41,8 +41,10 @@ impl ResourceFile for Config {
 impl SaveableResourceFile for Config {}
 
 impl Config {
+    pub const INVALID_FILE: &'static str = "config.invalid.yaml";
+
     fn file_archived_invalid() -> StrictPath {
-        app_dir().joined("config.invalid.yaml")
+        app_dir().joined(Self::INVALID_FILE)
     }
 
     pub fn load() -> Result<Self, Error> {

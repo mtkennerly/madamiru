@@ -225,6 +225,25 @@ pub fn handle_error(error: &Error) -> String {
     format!("{} {}", field(&thing::error()), error)
 }
 
+/// Not translated because the configured language is unknown when the config is invalid.
+pub fn reset_all_settings_button() -> String {
+    "Reset all settings".to_string()
+}
+
+/// Not translated because the configured language is unknown when the config is invalid.
+pub fn exit_button() -> String {
+    "Exit".to_string()
+}
+
+/// Not translated because the configured language is unknown when the config is invalid.
+pub fn confirm_reset_config(error: &Error) -> String {
+    format!(
+        "{}\n\nReset all settings to default? You will have to redo any customized configuration you had. The invalid file will be moved to {}.",
+        handle_error(error),
+        crate::resource::config::Config::INVALID_FILE,
+    )
+}
+
 macro_rules! join {
     ($a:expr, $b:expr) => {
         format!("{} {}", $a, $b)
