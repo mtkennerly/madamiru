@@ -568,6 +568,10 @@ pub mod state {
         translate("state-sequential")
     }
 
+    pub fn system() -> String {
+        translate("state-system")
+    }
+
     pub fn vertical() -> String {
         translate("state-vertical")
     }

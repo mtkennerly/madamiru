@@ -2,6 +2,7 @@
 
 * Added:
   * Number inputs now have plus/minus buttons and support up/down arrow keys, in addition to editing directly as text.
+  * You can now set the theme to `System` to match the computer's light/dark mode.
 * Changed:
   * The Mac download is now packaged as `Madamiru.app` for more standard integration.
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).

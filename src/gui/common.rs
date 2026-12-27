@@ -38,6 +38,7 @@ pub enum Message {
     #[cfg(feature = "audio")]
     CheckAudio,
     Save,
+    SystemThemeChanged(iced::theme::Mode),
     CloseModal,
     Config {
         event: config::Event,

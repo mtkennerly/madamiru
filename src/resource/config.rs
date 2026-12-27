@@ -101,18 +101,22 @@ impl Default for View {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
+    /// Follow the system's light/dark setting.
+    System,
     Light,
     #[default]
     Dark,
 }
 
 impl Theme {
-    pub const ALL: &'static [Self] = &[Self::Light, Self::Dark];
+    pub const ALL: &'static [Self] = &[Self::System, Self::Light, Self::Dark];
+    pub const EXPLICIT: &'static [Self] = &[Self::Light, Self::Dark];
 }
 
 impl ToString for Theme {
     fn to_string(&self) -> String {
         match self {
+            Self::System => lang::state::system(),
             Self::Light => lang::state::light(),
             Self::Dark => lang::state::dark(),
         }

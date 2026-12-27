@@ -87,6 +87,9 @@ state-light = Light
 state-off = Off
 state-random = Random
 state-sequential = Sequential
+# This refers to a computer system,
+# such as in the context of matching the system's light/dark theme.
+state-system = System
 state-vertical = Vertical
 
 tell-config-is-invalid = The config file is invalid.

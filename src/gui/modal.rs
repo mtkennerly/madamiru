@@ -317,7 +317,7 @@ impl Modal {
                             .spacing(20)
                             .push(text(lang::field(&lang::thing::theme())))
                             .push(pick_list(
-                                OverrideChoice::all(Theme::ALL),
+                                OverrideChoice::all(Theme::EXPLICIT),
                                 Some(OverrideChoice(config.playback.visualizer.theme)),
                                 |choice| Message::Config {
                                     event: config::Event::VisualizerTheme(choice.0),
@@ -786,7 +786,7 @@ impl Modal {
                             .spacing(20)
                             .push(text(lang::field(&lang::thing::theme())))
                             .push(pick_list(
-                                OverrideChoice::all(Theme::ALL),
+                                OverrideChoice::all(Theme::EXPLICIT),
                                 Some(OverrideChoice(settings.visualizer.theme)),
                                 |choice| Message::Modal {
                                     event: Event::EditedGridVisualizerTheme { theme: choice.0 },

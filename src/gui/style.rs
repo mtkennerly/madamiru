@@ -34,6 +34,7 @@ pub struct VisualizerColors {
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     source: config::View,
+    system_theme: iced::theme::Mode,
     background: Color,
     modal_background: Color,
     field: Color,
@@ -46,10 +47,11 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn new(config: &config::View) -> Self {
+    pub fn new(config: &config::View, system_theme: iced::theme::Mode) -> Self {
         let light_text = rgb8!(26, 29, 34);
         let light = Self {
             source: *config,
+            system_theme,
             background: rgb8!(246, 247, 249),
             modal_background: light_text.alpha(0.22),
             field: rgb8!(222, 225, 230),
@@ -61,9 +63,17 @@ impl Theme {
             disabled: rgb8!(169, 169, 169),
         };
 
-        match config.theme {
+        let resolved = match config.theme {
+            config::Theme::System => match system_theme {
+                iced::theme::Mode::Light => config::Theme::Light,
+                iced::theme::Mode::Dark | iced::theme::Mode::None => config::Theme::Dark,
+            },
+            other => other,
+        };
+
+        match resolved {
             config::Theme::Light => light,
-            config::Theme::Dark => {
+            config::Theme::Dark | config::Theme::System => {
                 let dark_field = rgb8!(74, 74, 74);
                 Self {
                     background: rgb8!(41, 41, 41),
@@ -79,7 +89,7 @@ impl Theme {
     pub fn visualizer_colors(&self, vis_theme: Option<config::Theme>) -> VisualizerColors {
         let resolved = match vis_theme {
             None => *self,
-            Some(theme) => Self::new(&config::View { theme, ..self.source }),
+            Some(theme) => Self::new(&config::View { theme, ..self.source }, self.system_theme),
         };
 
         let srgb_luma =
@@ -97,7 +107,7 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::new(&config::View::default())
+        Self::new(&config::View::default(), iced::theme::Mode::None)
     }
 }
 
@@ -108,6 +118,7 @@ impl iced::theme::Base for Theme {
 
     fn mode(&self) -> iced::theme::Mode {
         match self.source.theme {
+            config::Theme::System => self.system_theme,
             config::Theme::Light => iced::theme::Mode::Light,
             config::Theme::Dark => iced::theme::Mode::Dark,
         }
@@ -126,6 +137,7 @@ impl iced::theme::Base for Theme {
 
     fn name(&self) -> &str {
         match self.source.theme {
+            config::Theme::System => "system",
             config::Theme::Light => "light",
             config::Theme::Dark => "dark",
         }
@@ -689,5 +701,59 @@ impl rule::Catalog for Theme {
             fill_mode: rule::FillMode::Full,
             snap: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_theme_follows_os_mode_and_defaults_to_dark() {
+        let light = Theme::new(
+            &config::View {
+                theme: config::Theme::Light,
+                ..Default::default()
+            },
+            iced::theme::Mode::None,
+        );
+        let dark = Theme::new(
+            &config::View {
+                theme: config::Theme::Dark,
+                ..Default::default()
+            },
+            iced::theme::Mode::None,
+        );
+
+        let system_view = config::View {
+            theme: config::Theme::System,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            light.background,
+            Theme::new(&system_view, iced::theme::Mode::Light).background
+        );
+        assert_eq!(
+            dark.background,
+            Theme::new(&system_view, iced::theme::Mode::Dark).background
+        );
+        assert_eq!(
+            dark.background,
+            Theme::new(&system_view, iced::theme::Mode::None).background
+        );
+
+        assert_eq!(
+            1,
+            Theme::new(&system_view, iced::theme::Mode::Light)
+                .visualizer_colors(None)
+                .is_light
+        );
+        assert_eq!(
+            0,
+            Theme::new(&system_view, iced::theme::Mode::Dark)
+                .visualizer_colors(None)
+                .is_light
+        );
     }
 }

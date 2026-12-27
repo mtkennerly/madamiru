@@ -38,6 +38,7 @@ pub enum SaveKind {
 
 pub struct App {
     theme: Theme,
+    system_theme: iced::theme::Mode,
     config: Config,
     cache: Cache,
     modals: Vec<Modal>,
@@ -139,6 +140,7 @@ impl App {
             iced::font::load(std::borrow::Cow::Borrowed(crate::gui::font::ICONS_DATA)).map(|_| Message::Ignore),
             iced::window::oldest().and_then(iced::window::gain_focus),
             iced::window::oldest().and_then(|id| iced::window::resize(id, iced::Size::new(930.0, 600.0))),
+            iced::system::theme().map(Message::SystemThemeChanged),
         ];
 
         if config.release.check && cache.should_check_app_update() {
@@ -206,7 +208,8 @@ impl App {
 
         (
             Self {
-                theme: Theme::new(&config.view),
+                theme: Theme::new(&config.view, iced::theme::Mode::None),
+                system_theme: iced::theme::Mode::None,
                 config,
                 cache,
                 modals,
@@ -719,6 +722,11 @@ impl App {
                 self.save();
                 Task::none()
             }
+            Message::SystemThemeChanged(mode) => {
+                self.system_theme = mode;
+                self.theme = Theme::new(&self.config.view, self.system_theme);
+                Task::none()
+            }
             Message::CloseModal => {
                 self.close_modal();
                 Task::none()
@@ -727,7 +735,7 @@ impl App {
                 match event {
                     config::Event::Theme(value) => {
                         self.config.view.theme = value;
-                        self.theme = Theme::new(&self.config.view);
+                        self.theme = Theme::new(&self.config.view, self.system_theme);
                     }
                     config::Event::Language(value) => {
                         lang::set(value);
@@ -1584,6 +1592,7 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
+            iced::system::theme_changes().map(Message::SystemThemeChanged),
             iced::event::listen_with(|event, _status, _window| match event {
                 iced::Event::Keyboard(event) => Some(Message::KeyboardEvent(event)),
                 iced::Event::Window(iced::window::Event::CloseRequested) => Some(Message::Exit { force: false }),
