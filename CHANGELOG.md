@@ -10,6 +10,7 @@
   * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
   * On Windows, RivaTuner Statistics Server (RTSS) no longer hooks into Madamiru to show its overlay by default.
   * On Windows, a console window no longer briefly flashes when the application starts.
+  * Closing the app within 1 second of editing a setting could discard the unsaved change.
 
 ## v0.7.0 (2026-12-04)
 

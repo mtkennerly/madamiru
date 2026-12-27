@@ -76,11 +76,19 @@ impl App {
     }
 
     fn save(&mut self) {
+        self.flush_saves(false);
+    }
+
+    fn flush_all_saves(&mut self) {
+        self.flush_saves(true);
+    }
+
+    fn flush_saves(&mut self, force: bool) {
         let threshold = Duration::from_secs(1);
         let now = Instant::now();
 
         self.pending_save.retain(|item, then| {
-            if (now - *then) < threshold {
+            if !force && (now - *then) < threshold {
                 return true;
             }
 
@@ -693,6 +701,7 @@ impl App {
                         &self.custom_visualizers,
                     );
                 }
+                self.flush_all_saves();
                 std::process::exit(0)
             }
             Message::Tick(instant) => {
@@ -1841,5 +1850,41 @@ impl App {
             Container::new(stack).width(Length::Fill).height(Length::Fill).into()
         })
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flush_all_saves_persists_recent_pending_config_immediately() {
+        struct ResetConfigDir(Option<std::path::PathBuf>);
+        impl Drop for ResetConfigDir {
+            fn drop(&mut self) {
+                *crate::prelude::CONFIG_DIR.lock().unwrap_or_else(|e| e.into_inner()) = self.0.take();
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let prev = crate::prelude::CONFIG_DIR
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(tmp.path().to_path_buf());
+        let _reset = ResetConfigDir(prev);
+
+        let (mut app, _) = App::new(Flags::default());
+        app.config.view.theme = config::Theme::Light;
+        app.save_config();
+        assert!(app.pending_save.contains_key(&SaveKind::Config));
+
+        // Debounced save() does not flush immediately.
+        app.save();
+        assert!(app.pending_save.contains_key(&SaveKind::Config));
+
+        // Forced flush persists immediately even within the 1-second debounce window.
+        app.flush_all_saves();
+        assert!(app.pending_save.is_empty());
+        assert_eq!(config::Theme::Light, Config::load().unwrap().view.theme);
     }
 }
