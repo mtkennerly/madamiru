@@ -46,18 +46,54 @@ pub enum Error {
     VideosDisabled,
 }
 
+fn macos_app_bundle_parent(exe_dir: &StrictPath) -> Option<StrictPath> {
+    let rendered = exe_dir.render().to_ascii_lowercase();
+    let prefix = rendered.strip_suffix(".app/contents/macos")?;
+    if prefix.is_empty() || prefix.ends_with('/') {
+        return None;
+    }
+
+    exe_dir.parent()?.parent()?.parent()
+}
+
+fn portable_app_dir_direct(exe: &StrictPath, check_macos_bundle: bool) -> Option<StrictPath> {
+    let exe_dir = exe.parent()?;
+    if exe_dir.joined(PORTABLE_FLAG_FILE_NAME).exists() {
+        return Some(exe_dir);
+    }
+
+    if check_macos_bundle
+        && let Some(bundle_parent) = macos_app_bundle_parent(&exe_dir)
+        && bundle_parent.joined(PORTABLE_FLAG_FILE_NAME).exists()
+    {
+        return Some(bundle_parent);
+    }
+
+    None
+}
+
+fn portable_app_dir(exe: &StrictPath, check_macos_bundle: bool) -> Option<StrictPath> {
+    if let Some(dir) = portable_app_dir_direct(exe, check_macos_bundle) {
+        return Some(dir);
+    }
+
+    let resolved = StrictPath::new(exe.interpret().ok()?);
+    if resolved == *exe {
+        return None;
+    }
+
+    portable_app_dir_direct(&resolved, check_macos_bundle)
+}
+
 pub fn app_dir() -> StrictPath {
     if let Some(dir) = CONFIG_DIR.lock().unwrap().as_ref() {
         return StrictPath::from(dir.clone());
     }
 
-    if let Ok(mut flag) = std::env::current_exe() {
-        flag.pop();
-        flag.push(PORTABLE_FLAG_FILE_NAME);
-        if flag.exists() {
-            flag.pop();
-            return StrictPath::from(flag);
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = portable_app_dir(&StrictPath::from(exe), cfg!(target_os = "macos"))
+    {
+        return dir;
     }
 
     StrictPath::new(format!("{}/{}", CommonPath::Config.get().unwrap(), APP_DIR_NAME))
@@ -145,5 +181,96 @@ mod tests {
     #[test_case(60 * 60 * 2 - 1, "01:59:59")]
     pub fn can_format_timestamp_hhmmss(seconds: u64, formatted: &str) {
         assert_eq!(formatted, timestamp_hhmmss(seconds));
+    }
+
+    fn temp_root() -> (tempfile::TempDir, StrictPath) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = StrictPath::new(StrictPath::from(tmp.path()).render());
+        (tmp, root)
+    }
+
+    #[test]
+    fn portable_app_dir_detects_flag_next_to_exe() {
+        let (_tmp, root) = temp_root();
+        let exe = root.joined("madamiru");
+        root.joined(PORTABLE_FLAG_FILE_NAME).write_with_content("").unwrap();
+
+        assert_eq!(portable_app_dir(&exe, false), Some(root));
+    }
+
+    #[test]
+    fn portable_app_dir_detects_flag_next_to_macos_app_bundle() {
+        let (_tmp, root) = temp_root();
+        let macos_dir = root.joined("Madamiru.app/Contents/MacOS");
+        macos_dir.create_dirs().unwrap();
+        let exe = macos_dir.joined("Madamiru");
+        root.joined(PORTABLE_FLAG_FILE_NAME).write_with_content("").unwrap();
+
+        assert_eq!(portable_app_dir(&exe, true), Some(root));
+        assert_eq!(portable_app_dir(&exe, false), None);
+    }
+
+    #[test]
+    fn portable_app_dir_prefers_exe_dir_over_macos_bundle_parent() {
+        let (_tmp, root) = temp_root();
+        let macos_dir = root.joined("Madamiru.app/Contents/MacOS");
+        macos_dir.create_dirs().unwrap();
+        let exe = macos_dir.joined("Madamiru");
+        root.joined(PORTABLE_FLAG_FILE_NAME).write_with_content("").unwrap();
+        macos_dir
+            .joined(PORTABLE_FLAG_FILE_NAME)
+            .write_with_content("")
+            .unwrap();
+
+        assert_eq!(portable_app_dir(&exe, true), Some(macos_dir));
+    }
+
+    #[test]
+    fn portable_app_dir_ignores_non_bundle_ancestors() {
+        let (_tmp, root) = temp_root();
+        let nested_dir = root.joined("not-a-bundle/Contents/MacOS");
+        nested_dir.create_dirs().unwrap();
+        let exe = nested_dir.joined("Madamiru");
+        root.joined(PORTABLE_FLAG_FILE_NAME).write_with_content("").unwrap();
+
+        assert_eq!(portable_app_dir(&exe, true), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn portable_app_dir_follows_symlink_to_macos_app_bundle() {
+        let (_tmp, root) = temp_root();
+        let portable_root = root.joined("portable");
+        let macos_dir = portable_root.joined("Madamiru.app/Contents/MacOS");
+        macos_dir.create_dirs().unwrap();
+        let real_exe = macos_dir.joined("Madamiru");
+        real_exe.write_with_content("").unwrap();
+        portable_root
+            .joined(PORTABLE_FLAG_FILE_NAME)
+            .write_with_content("")
+            .unwrap();
+
+        let bin_dir = root.joined("bin");
+        bin_dir.create_dirs().unwrap();
+        let link_exe = bin_dir.joined("madamiru");
+        std::os::unix::fs::symlink(real_exe.as_std_path_buf().unwrap(), link_exe.as_std_path_buf().unwrap()).unwrap();
+
+        let expected = StrictPath::new(portable_root.interpret().unwrap());
+        assert_eq!(portable_app_dir(&link_exe, true), Some(expected));
+        assert_eq!(portable_app_dir(&link_exe, false), None);
+
+        // A portable flag next to the symlink itself takes precedence over the target.
+        bin_dir.joined(PORTABLE_FLAG_FILE_NAME).write_with_content("").unwrap();
+        assert_eq!(portable_app_dir(&link_exe, true), Some(bin_dir));
+    }
+
+    #[test]
+    fn macos_app_bundle_parent_handles_case_insensitivity_and_nameless_bundle() {
+        let (_tmp, root) = temp_root();
+        let mixed_case = root.joined("Madamiru.APP/contents/MacOS");
+        assert_eq!(macos_app_bundle_parent(&mixed_case), Some(root.clone()));
+
+        let nameless = root.joined(".app/Contents/MacOS");
+        assert_eq!(macos_app_bundle_parent(&nameless), None);
     }
 }

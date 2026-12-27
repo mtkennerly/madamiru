@@ -11,6 +11,12 @@ You can install Madamiru one of these ways:
 * Download the executable for your operating system from the
   [releases page](https://github.com/mtkennerly/madamiru/releases).
   It's portable, so you can simply download it and put it anywhere on your system.
+
+  <!--
+  On Mac, extract the archive and open `Madamiru.app` like any other application.
+  To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` from the terminal.
+  -->
+
   **If you're unsure, choose this option.**
 
 * On Windows, you can use [Winget](https://github.com/microsoft/winget-cli).

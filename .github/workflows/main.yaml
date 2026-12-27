@@ -67,7 +67,16 @@ jobs:
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'gstreamer' }) -join ';'
           & "target/${{ matrix.rust-target }}/release/${{ matrix.artifact-file }}" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - if: ${{ matrix.tar }}
+      - if: ${{ matrix.artifact-name == 'mac' }}
+        run: bash tests/package-macos-app.sh
+      - if: ${{ matrix.artifact-name == 'mac' }}
+        run: >
+          bash scripts/package-macos-app.sh
+          target/${{ matrix.rust-target }}/release/${{ matrix.artifact-file }}
+          ${{ env.MADAMIRU_VERSION }}
+          target/${{ matrix.rust-target }}/release/madamiru-v${{ env.MADAMIRU_VERSION }}-${{ matrix.artifact-name }}
+          target/${{ matrix.rust-target }}/release/madamiru-v${{ env.MADAMIRU_VERSION }}-${{ matrix.artifact-name }}.tar.gz
+      - if: ${{ matrix.tar && matrix.artifact-name != 'mac' }}
         run: |
           cd target/${{ matrix.rust-target }}/release
           tar --create --gzip --file=madamiru-v${{ env.MADAMIRU_VERSION }}-${{ matrix.artifact-name }}.tar.gz ${{ matrix.artifact-file }}

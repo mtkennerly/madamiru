@@ -1,3 +1,9 @@
+## Unreleased
+
+* Changed:
+  * The Mac download is now packaged as `Madamiru.app` for more standard integration.
+    To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).
+
 ## v0.7.0 (2026-12-04)
 
 * Added:
