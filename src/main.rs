@@ -123,56 +123,94 @@ fn prepare_winit() {
 /// We have tried relaunching the program with a special environment variable,
 /// but that eventually raised a false positive from Windows Defender (`Win32/Wacapew.C!ml`).
 ///
-/// We may eventually want to try using a manifest to set `<consoleAllocationPolicy>`,
-/// but that is not yet widely available:
+/// ## Considerations
+/// In `assets/windows/manifest.xml`, we set `<consoleAllocationPolicy>detached</consoleAllocationPolicy>`
+/// so that Windows 11 24H2+ skips allocating a console window entirely when launched outside an
+/// existing terminal (e.g., double-clicking in Explorer), while still inheriting a parent console
+/// and preserving CUI shell-blocking behavior when run from a terminal:
 /// https://github.com/microsoft/terminal/blob/5383cb3a1bb8095e214f7d4da085ea4646db8868/doc/specs/%237335%20-%20Console%20Allocation%20Policy.md
 ///
-/// ## Considerations
-/// The current approach is to let the console appear and then immediately `FreeConsole`.
+/// Older Windows versions ignore `<consoleAllocationPolicy>`, and launching GUI mode from an
+/// existing terminal still inherits that terminal's console, so we still call `FreeConsole`
+/// as early as possible (before logging/UI setup).
 /// Previously, Windows Terminal wouldn't remove the console in that case,
 /// but that has been fixed: https://github.com/microsoft/terminal/issues/16174
 ///
-/// There was also an issue where asynchronous Rclone commands would fail to spawn
-/// ("The request is not supported (os error 50)"),
-/// but that has been solved by resetting the standard device handles:
-/// https://github.com/rust-lang/rust/issues/113277
+/// We also reset any standard device handles that pointed to the freed console
+/// (https://github.com/rust-lang/rust/issues/113277), checking `GetConsoleMode` beforehand
+/// so redirected file/pipe handles (such as piped stdin sources) are preserved.
 ///
 /// Watch out for non-obvious code paths that may defeat detachment.
 /// flexi_logger's `colors` feature would cause the console to stick around
-/// if logging was enabled before detaching.
+/// if logging were enabled before detaching.
 #[cfg(target_os = "windows")]
-unsafe fn detach_console() {
-    use windows::Win32::{
-        Foundation::HANDLE,
-        System::Console::{FreeConsole, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle},
-    };
+unsafe fn detach_console() -> Vec<&'static str> {
+    unsafe {
+        use windows::Win32::{
+            Foundation::HANDLE,
+            System::Console::{
+                CONSOLE_MODE, FreeConsole, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
+                STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+            },
+        };
 
-    fn tell(msg: &str) {
-        eprintln!("{msg}");
-        log::error!("{msg}");
-    }
+        let is_console_handle = |std_handle: STD_HANDLE| -> bool {
+            let Ok(handle) = GetStdHandle(std_handle) else {
+                return false;
+            };
+            if handle.is_invalid() {
+                return false;
+            }
+            let mut mode = CONSOLE_MODE::default();
+            GetConsoleMode(handle, &mut mode).is_ok()
+        };
 
-    if unsafe { FreeConsole() }.is_err() {
-        tell("Unable to detach the console");
-        std::process::exit(1);
+        let reset_stdin = is_console_handle(STD_INPUT_HANDLE);
+        let reset_stdout = is_console_handle(STD_OUTPUT_HANDLE);
+        let reset_stderr = is_console_handle(STD_ERROR_HANDLE);
+
+        if FreeConsole().is_err() {
+            return vec!["Unable to detach the console"];
+        }
+
+        let mut errors = Vec::new();
+        if reset_stdin && SetStdHandle(STD_INPUT_HANDLE, HANDLE::default()).is_err() {
+            errors.push("Unable to reset stdin handle");
+        }
+        if reset_stdout && SetStdHandle(STD_OUTPUT_HANDLE, HANDLE::default()).is_err() {
+            errors.push("Unable to reset stdout handle");
+        }
+        if reset_stderr && SetStdHandle(STD_ERROR_HANDLE, HANDLE::default()).is_err() {
+            errors.push("Unable to reset stderr handle");
+        }
+
+        errors
     }
-    if unsafe { SetStdHandle(STD_INPUT_HANDLE, HANDLE::default()) }.is_err() {
-        tell("Unable to reset stdin handle");
-        std::process::exit(1);
-    }
-    if unsafe { SetStdHandle(STD_OUTPUT_HANDLE, HANDLE::default()) }.is_err() {
-        tell("Unable to reset stdout handle");
-        std::process::exit(1);
-    }
-    if unsafe { SetStdHandle(STD_ERROR_HANDLE, HANDLE::default()) }.is_err() {
-        tell("Unable to reset stderr handle");
-        std::process::exit(1);
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn should_detach_console(sub: Option<&cli::parse::Subcommand>, env_debug: bool) -> bool {
+    sub.is_none() && !env_debug
+}
+
+#[cfg(target_os = "windows")]
+fn maybe_detach_console(args: &Result<cli::parse::Cli, clap::Error>) -> Vec<&'static str> {
+    let env_debug = std::env::var_os(crate::prelude::ENV_DEBUG).is_some();
+    if args
+        .as_ref()
+        .is_ok_and(|x| should_detach_console(x.sub.as_ref(), env_debug))
+    {
+        unsafe { detach_console() }
+    } else {
+        Vec::new()
     }
 }
 
 fn main() {
     let mut failed = false;
     let args = cli::parse();
+    #[cfg(target_os = "windows")]
+    let detach_errors = maybe_detach_console(&args);
 
     if let Some(config_dir) = args.as_ref().ok().and_then(|args| args.config.as_ref()) {
         *CONFIG_DIR.lock().unwrap() = Some(config_dir.clone());
@@ -190,6 +228,10 @@ fn main() {
 
     log::debug!("Version: {}", *VERSION);
     log::debug!("Invocation: {:?}", std::env::args());
+    #[cfg(target_os = "windows")]
+    for msg in detach_errors {
+        log::error!("{msg}");
+    }
 
     let args = match args {
         Ok(x) => x,
@@ -207,18 +249,10 @@ fn main() {
 
     match args.sub {
         None => {
-            // Do any extra CLI parsing before we detach the console.
             let mut sources = cli::parse_sources(args.sources);
             sources.extend(args.glob.into_iter().map(media::Source::new_glob));
             for source in &mut sources {
                 source.set_order(args.order);
-            }
-
-            #[cfg(target_os = "windows")]
-            if std::env::var(crate::prelude::ENV_DEBUG).is_err() {
-                unsafe {
-                    detach_console();
-                }
             }
 
             let flags = Flags { sources };
@@ -236,5 +270,22 @@ fn main() {
 
     if failed {
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_detach_console_only_for_non_debug_gui_launch() {
+        assert!(should_detach_console(None, false));
+        assert!(!should_detach_console(None, true));
+
+        let schema = cli::parse::Subcommand::Schema {
+            format: None,
+            kind: cli::parse::SchemaSubcommand::Config,
+        };
+        assert!(!should_detach_console(Some(&schema), false));
     }
 }
