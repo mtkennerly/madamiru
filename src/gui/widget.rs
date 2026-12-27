@@ -1,6 +1,8 @@
-use iced::widget as w;
+use std::ops::RangeInclusive;
 
-use crate::gui::{common::Message, style::Theme};
+use iced::{Alignment, widget as w};
+
+use crate::gui::{button, common::Message, icon::Icon, number_input::NumberField, style::Theme};
 
 pub type Renderer = iced::Renderer;
 
@@ -51,6 +53,19 @@ where
     PickList::new(options, selected, on_selected)
         .text_shaping(w::text::Shaping::Advanced)
         .padding(5)
+}
+
+pub fn number_input<'a>(value: i32, range: RangeInclusive<i32>, change: impl Fn(i32) -> Message + 'a) -> Element<'a> {
+    let decrement = (&value > range.start()).then(|| (change)((value - 1).clamp(*range.start(), *range.end())));
+    let increment = (&value < range.end()).then(|| (change)((value + 1).clamp(*range.start(), *range.end())));
+
+    Row::<'a>::new()
+        .spacing(5)
+        .align_y(Alignment::Center)
+        .push(NumberField::new(value, range, change))
+        .push(button::icon(Icon::Remove).padding(4).on_press_maybe(decrement))
+        .push(button::icon(Icon::Add).padding(4).on_press_maybe(increment))
+        .into()
 }
 
 pub fn text<'a>(content: impl iced::widget::text::IntoFragment<'a>) -> Text<'a> {

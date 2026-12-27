@@ -203,10 +203,10 @@ impl OrientationLimit {
         NonZeroUsize::new(Self::DEFAULT_FIXED).unwrap()
     }
 
-    pub fn is_fixed(&self) -> bool {
+    pub fn fixed(&self) -> Option<NonZeroUsize> {
         match self {
-            Self::Automatic => false,
-            Self::Fixed(_) => true,
+            Self::Automatic => None,
+            Self::Fixed(limit) => Some(*limit),
         }
     }
 }

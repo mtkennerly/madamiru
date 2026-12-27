@@ -6,6 +6,7 @@ mod font;
 mod grid;
 mod icon;
 mod modal;
+mod number_input;
 mod player;
 mod shortcuts;
 mod style;

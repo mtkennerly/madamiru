@@ -1,8 +1,12 @@
 ## Unreleased
 
+* Added:
+  * Number inputs now have plus/minus buttons and support up/down arrow keys, in addition to editing directly as text.
 * Changed:
   * The Mac download is now packaged as `Madamiru.app` for more standard integration.
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).
+* Fixed:
+  * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
 
 ## v0.7.0 (2026-12-04)
 

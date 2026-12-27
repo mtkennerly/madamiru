@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    num::NonZeroUsize,
     time::{Duration, Instant},
 };
 
@@ -10,12 +9,12 @@ use itertools::Itertools;
 use crate::{
     gui::{
         button,
-        common::{BrowseFileSubject, Flags, Message, PaneEvent, Selection, Step, UndoSubject},
+        common::{BrowseFileSubject, Flags, Message, PaneEvent, Selection, Step},
         grid::{self, Grid},
         icon::Icon,
         modal::{self, Modal},
         player::{self, Player},
-        shortcuts::{Shortcut, TextHistories, TextHistory},
+        shortcuts::{Shortcut, TextHistory},
         style::{self, Theme},
         widget::{Column, Container, DropDown, Element, PaneGrid, Responsive, Row, Stack},
     },
@@ -42,7 +41,6 @@ pub struct App {
     config: Config,
     cache: Cache,
     modals: Vec<Modal>,
-    text_histories: TextHistories,
     pending_save: HashMap<SaveKind, Instant>,
     modifiers: keyboard::Modifiers,
     grids: pane_grid::State<Grid>,
@@ -134,8 +132,6 @@ impl App {
 
         let sources = flags.sources.clone();
 
-        let text_histories = TextHistories::new(&config);
-
         log::debug!("Config on startup: {config:?}");
 
         let mut commands = vec![
@@ -214,7 +210,6 @@ impl App {
                 config,
                 cache,
                 modals,
-                text_histories,
                 pending_save: Default::default(),
                 modifiers: Default::default(),
                 grids,
@@ -726,31 +721,6 @@ impl App {
             }
             Message::CloseModal => {
                 self.close_modal();
-
-                if self
-                    .text_histories
-                    .image_duration
-                    .current()
-                    .parse::<NonZeroUsize>()
-                    .is_err()
-                {
-                    self.text_histories
-                        .image_duration
-                        .push(&self.config.playback.image_duration.to_string());
-                }
-
-                if self
-                    .text_histories
-                    .minimum_animation_loops
-                    .current()
-                    .parse::<NonZeroUsize>()
-                    .is_err()
-                {
-                    self.text_histories
-                        .minimum_animation_loops
-                        .push(&self.config.playback.minimum_animation_loops.to_string());
-                }
-
                 Task::none()
             }
             Message::Config { event } => {
@@ -766,17 +736,11 @@ impl App {
                     config::Event::CheckRelease(value) => {
                         self.config.release.check = value;
                     }
-                    config::Event::ImageDurationRaw(value) => {
-                        self.text_histories.image_duration.push(&value.to_string());
-                        if let Ok(value) = value.parse::<NonZeroUsize>() {
-                            self.config.playback.image_duration = value;
-                        }
+                    config::Event::ImageDuration(value) => {
+                        self.config.playback.image_duration = value;
                     }
-                    config::Event::MinimumAnimationLoopsRaw(value) => {
-                        self.text_histories.minimum_animation_loops.push(&value.to_string());
-                        if let Ok(value) = value.parse::<usize>() {
-                            self.config.playback.minimum_animation_loops = value;
-                        }
+                    config::Event::MinimumAnimationLoops(value) => {
+                        self.config.playback.minimum_animation_loops = value;
                     }
                     config::Event::PauseWhenWindowLosesFocus(value) => {
                         self.config.playback.pause_on_unfocus = value;
@@ -1055,40 +1019,9 @@ impl App {
             }
             Message::UndoRedo(action, subject) => {
                 let shortcut = Shortcut::from(action);
-                let captured = self
-                    .modals
-                    .last_mut()
-                    .map(|modal| modal.apply_shortcut(subject, shortcut))
-                    .unwrap_or(false);
-
-                if !captured {
-                    match subject {
-                        UndoSubject::ImageDuration => {
-                            if let Ok(value) = self
-                                .text_histories
-                                .image_duration
-                                .apply(shortcut)
-                                .parse::<NonZeroUsize>()
-                            {
-                                self.config.playback.image_duration = value;
-                            }
-                        }
-                        UndoSubject::MinimumAnimationLoops => {
-                            if let Ok(value) = self
-                                .text_histories
-                                .minimum_animation_loops
-                                .apply(shortcut)
-                                .parse::<usize>()
-                            {
-                                self.config.playback.minimum_animation_loops = value;
-                            }
-                        }
-                        UndoSubject::Source { .. } => {}
-                        UndoSubject::OrientationLimit => {}
-                    }
+                if let Some(modal) = self.modals.last_mut() {
+                    modal.apply_shortcut(subject, shortcut);
                 }
-
-                self.save_config();
                 Task::none()
             }
             Message::OpenUrl(url) => Self::open_url(url),
@@ -1885,7 +1818,6 @@ impl App {
                     modal.view(
                         viewport,
                         &self.config,
-                        &self.text_histories,
                         &self.modifiers,
                         self.playlist_path.as_ref(),
                         &self.media,

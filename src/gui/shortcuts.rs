@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::{prelude::StrictPath, resource::config::Config};
+use crate::prelude::StrictPath;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Shortcut {
@@ -87,21 +87,6 @@ impl TextHistory {
         match shortcut {
             Shortcut::Undo => self.undo(),
             Shortcut::Redo => self.redo(),
-        }
-    }
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct TextHistories {
-    pub image_duration: TextHistory,
-    pub minimum_animation_loops: TextHistory,
-}
-
-impl TextHistories {
-    pub fn new(config: &Config) -> Self {
-        Self {
-            image_duration: TextHistory::raw(&config.playback.image_duration.to_string()),
-            minimum_animation_loops: TextHistory::raw(&config.playback.minimum_animation_loops.to_string()),
         }
     }
 }

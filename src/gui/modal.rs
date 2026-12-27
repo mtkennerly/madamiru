@@ -14,9 +14,9 @@ use crate::{
         common::{BrowseFileSubject, BrowseSubject, EditAction, Message, UndoSubject},
         grid,
         icon::Icon,
-        shortcuts::{Shortcut, TextHistories, TextHistory},
+        shortcuts::{Shortcut, TextHistory},
         style,
-        widget::{Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, pick_list, text},
+        widget::{Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, number_input, pick_list, text},
     },
     lang::{self, Language},
     media::{self, Media},
@@ -103,7 +103,7 @@ pub enum Event {
     EditedGridContentFit { content_fit: playlist::ContentFit },
     EditedGridOrientation { orientation: playlist::Orientation },
     EditedGridOrientationLimitKind { fixed: bool },
-    EditedGridOrientationLimit { raw_limit: String },
+    EditedGridOrientationLimit { limit: NonZeroUsize },
     EditedGridVisualizerMode { mode: Option<VisualizerMode> },
     EditedGridVisualizerTheme { theme: Option<Theme> },
     Save,
@@ -135,6 +135,7 @@ pub enum Modal {
         grid_id: grid::Id,
         tab: GridTab,
         settings: grid::Settings,
+        fixed_orientation_limit: NonZeroUsize,
         histories: GridHistories,
     },
     GridMedia {
@@ -171,16 +172,16 @@ impl Modal {
             }
         }
 
-        let raw_limit = match settings.orientation_limit {
-            playlist::OrientationLimit::Automatic => playlist::OrientationLimit::DEFAULT_FIXED.to_string(),
-            playlist::OrientationLimit::Fixed(limit) => limit.to_string(),
+        let fixed_orientation_limit = match settings.orientation_limit {
+            playlist::OrientationLimit::Automatic => playlist::OrientationLimit::default_fixed(),
+            playlist::OrientationLimit::Fixed(limit) => limit,
         };
-        histories.orientation_limit.push(&raw_limit);
 
         Self::GridSettings {
             grid_id,
             tab: GridTab::default(),
             settings,
+            fixed_orientation_limit,
             histories,
         }
     }
@@ -254,7 +255,6 @@ impl Modal {
     pub fn body(
         &self,
         config: &Config,
-        histories: &TextHistories,
         modifiers: &Modifiers,
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
@@ -545,22 +545,52 @@ impl Modal {
                     .push(text(lang::field(&lang::thing::image())))
                     .push(
                         Container::new(
-                            Column::new()
-                                .spacing(10)
+                            Row::new()
+                                .spacing(20)
                                 .padding(10)
                                 .push(
-                                    Row::new()
-                                        .align_y(Alignment::Center)
-                                        .spacing(20)
-                                        .push(text(lang::field(&lang::action::play_for_this_many_seconds())))
-                                        .push(UndoSubject::ImageDuration.view_with(histories)),
+                                    Column::new()
+                                        .spacing(10)
+                                        .push(
+                                            Container::new(text(lang::field(
+                                                &lang::action::play_for_this_many_seconds(),
+                                            )))
+                                            .height(30)
+                                            .align_y(Alignment::Center),
+                                        )
+                                        .push(
+                                            Container::new(text(lang::field(&lang::thing::minimum_animation_loops())))
+                                                .height(30)
+                                                .align_y(Alignment::Center),
+                                        ),
                                 )
                                 .push(
-                                    Row::new()
-                                        .align_y(Alignment::Center)
-                                        .spacing(20)
-                                        .push(text(lang::field(&lang::thing::minimum_animation_loops())))
-                                        .push(UndoSubject::MinimumAnimationLoops.view_with(histories)),
+                                    Column::new()
+                                        .spacing(10)
+                                        .push(
+                                            Container::new(number_input(
+                                                config.playback.image_duration.get().min(i32::MAX as usize) as i32,
+                                                1..=86400,
+                                                |value| Message::Config {
+                                                    event: config::Event::ImageDuration(
+                                                        NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN),
+                                                    ),
+                                                },
+                                            ))
+                                            .height(30)
+                                            .align_y(Alignment::Center),
+                                        )
+                                        .push(
+                                            Container::new(number_input(
+                                                config.playback.minimum_animation_loops.min(i32::MAX as usize) as i32,
+                                                0..=1000,
+                                                |value| Message::Config {
+                                                    event: config::Event::MinimumAnimationLoops(value.max(0) as usize),
+                                                },
+                                            ))
+                                            .height(30)
+                                            .align_y(Alignment::Center),
+                                        ),
                                 ),
                         )
                         .class(style::Container::Control),
@@ -655,9 +685,10 @@ impl Modal {
             Self::GridSettings {
                 tab: GridTab::Layout,
                 settings,
-                histories,
                 ..
             } => {
+                let fixed_limit = settings.orientation_limit.fixed();
+
                 col = col
                     .push(
                         Row::new()
@@ -677,13 +708,25 @@ impl Modal {
                             .align_y(Alignment::Center)
                             .spacing(20)
                             .push(checkbox(
-                                lang::field(&lang::thing::items_per_line()),
-                                settings.orientation_limit.is_fixed(),
+                                if fixed_limit.is_some() {
+                                    lang::field(&lang::thing::items_per_line())
+                                } else {
+                                    lang::thing::items_per_line()
+                                },
+                                fixed_limit.is_some(),
                                 |fixed| Message::Modal {
                                     event: Event::EditedGridOrientationLimitKind { fixed },
                                 },
                             ))
-                            .push(UndoSubject::OrientationLimit.view(&histories.orientation_limit.current())),
+                            .push(fixed_limit.map(|limit| {
+                                number_input(limit.get().min(i32::MAX as usize) as i32, 1..=100, |value| {
+                                    Message::Modal {
+                                        event: Event::EditedGridOrientationLimit {
+                                            limit: NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN),
+                                        },
+                                    }
+                                })
+                            })),
                     )
                     .push(
                         Row::new()
@@ -842,7 +885,6 @@ impl Modal {
         &self,
         viewport: iced::Size,
         config: &Config,
-        histories: &TextHistories,
         modifiers: &Modifiers,
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
@@ -858,7 +900,6 @@ impl Modal {
                 .push(
                     self.body(
                         config,
-                        histories,
                         modifiers,
                         playlist,
                         collection,
@@ -888,16 +929,8 @@ impl Modal {
             Self::GridSettings {
                 settings, histories, ..
             } => match subject {
-                UndoSubject::ImageDuration => false,
-                UndoSubject::MinimumAnimationLoops => false,
                 UndoSubject::Source { index } => {
                     settings.sources[index].reset(histories.sources[index].apply(shortcut));
-                    true
-                }
-                UndoSubject::OrientationLimit => {
-                    if let Ok(value) = histories.orientation_limit.apply(shortcut).parse::<NonZeroUsize>() {
-                        settings.orientation_limit = playlist::OrientationLimit::Fixed(value);
-                    }
                     true
                 }
             },
@@ -917,6 +950,7 @@ impl Modal {
                 grid_id,
                 tab,
                 settings,
+                fixed_orientation_limit,
                 histories,
             } => match event {
                 Event::EditedSource { action } => {
@@ -965,24 +999,15 @@ impl Modal {
                 }
                 Event::EditedGridOrientationLimitKind { fixed } => {
                     if fixed {
-                        let limit = histories
-                            .orientation_limit
-                            .current()
-                            .parse::<NonZeroUsize>()
-                            .unwrap_or(playlist::OrientationLimit::default_fixed());
-                        settings.orientation_limit = playlist::OrientationLimit::Fixed(limit);
+                        settings.orientation_limit = playlist::OrientationLimit::Fixed(*fixed_orientation_limit);
                     } else {
                         settings.orientation_limit = playlist::OrientationLimit::Automatic;
                     }
                     None
                 }
-                Event::EditedGridOrientationLimit { raw_limit } => {
-                    histories.orientation_limit.push(&raw_limit);
-                    if settings.orientation_limit.is_fixed()
-                        && let Ok(limit) = raw_limit.parse::<NonZeroUsize>()
-                    {
-                        settings.orientation_limit = playlist::OrientationLimit::Fixed(limit);
-                    }
+                Event::EditedGridOrientationLimit { limit } => {
+                    *fixed_orientation_limit = limit;
+                    settings.orientation_limit = playlist::OrientationLimit::Fixed(limit);
                     None
                 }
                 Event::EditedGridVisualizerMode { mode } => {
@@ -1021,7 +1046,6 @@ impl Modal {
         &self,
         viewport: iced::Size,
         config: &Config,
-        histories: &TextHistories,
         modifiers: &Modifiers,
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
@@ -1047,7 +1071,6 @@ impl Modal {
                 Container::new(opaque(self.content(
                     viewport,
                     config,
-                    histories,
                     modifiers,
                     playlist,
                     collection,
@@ -1092,5 +1115,4 @@ impl GridTab {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GridHistories {
     pub sources: Vec<TextHistory>,
-    pub orientation_limit: TextHistory,
 }

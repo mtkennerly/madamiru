@@ -1,7 +1,4 @@
-use std::{
-    num::NonZeroUsize,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use iced::{
     Length,
@@ -10,9 +7,7 @@ use iced::{
 
 use crate::{
     gui::{
-        grid, modal, player,
-        shortcuts::TextHistories,
-        style,
+        grid, modal, player, style,
         widget::{Element, TextInput, Undoable},
     },
     media,
@@ -212,54 +207,27 @@ pub enum BrowseFileSubject {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UndoSubject {
-    ImageDuration,
-    MinimumAnimationLoops,
     Source { index: usize },
-    OrientationLimit,
 }
 
 impl UndoSubject {
-    pub fn view_with<'a>(self, histories: &TextHistories) -> Element<'a> {
-        match self {
-            Self::ImageDuration => self.view(&histories.image_duration.current()),
-            Self::MinimumAnimationLoops => self.view(&histories.minimum_animation_loops.current()),
-            Self::Source { .. } => self.view(""),
-            Self::OrientationLimit { .. } => self.view(""),
-        }
-    }
-
     pub fn view<'a>(self, current: &str) -> Element<'a> {
         let event: Box<dyn Fn(String) -> Message> = match self {
-            UndoSubject::ImageDuration => Box::new(move |value| Message::Config {
-                event: config::Event::ImageDurationRaw(value),
-            }),
-            UndoSubject::MinimumAnimationLoops => Box::new(move |value| Message::Config {
-                event: config::Event::MinimumAnimationLoopsRaw(value),
-            }),
             UndoSubject::Source { index } => Box::new(move |value| Message::Modal {
                 event: modal::Event::EditedSource {
                     action: EditAction::Change(index, value),
                 },
-            }),
-            UndoSubject::OrientationLimit => Box::new(move |value| Message::Modal {
-                event: modal::Event::EditedGridOrientationLimit { raw_limit: value },
             }),
         };
 
         let placeholder = "";
 
         let icon = match self {
-            UndoSubject::ImageDuration => (current.parse::<NonZeroUsize>().is_err()).then_some(ERROR_ICON),
-            UndoSubject::MinimumAnimationLoops => (current.parse::<usize>().is_err()).then_some(ERROR_ICON),
             UndoSubject::Source { .. } => (!path_appears_valid(current)).then_some(ERROR_ICON),
-            UndoSubject::OrientationLimit => (current.parse::<NonZeroUsize>().is_err()).then_some(ERROR_ICON),
         };
 
         let width = match self {
-            UndoSubject::ImageDuration => Length::Fixed(80.0),
-            UndoSubject::MinimumAnimationLoops => Length::Fixed(80.0),
             UndoSubject::Source { .. } => Length::Fill,
-            UndoSubject::OrientationLimit => Length::Fixed(80.0),
         };
 
         Undoable::new(
