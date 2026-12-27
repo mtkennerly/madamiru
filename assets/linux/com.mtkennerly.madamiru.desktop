@@ -6,5 +6,5 @@ Comment=Dynamic multi-multimedia player
 Exec=madamiru
 Icon=com.mtkennerly.madamiru
 Terminal=false
-Categories=AudioVideo;
-Keywords=video;videos;play;shuffle;grid;
+Categories=AudioVideo;Audio;Video;Player;Music;
+Keywords=audio;music;song;songs;image;images;video;videos;media;multimedia;play;player;random;shuffle;grid;

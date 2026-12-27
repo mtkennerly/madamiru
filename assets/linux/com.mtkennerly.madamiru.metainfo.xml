@@ -1,14 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<component type="desktop">
+<component type="desktop-application">
     <id>com.mtkennerly.madamiru</id>
     <metadata_license>CC0-1.0</metadata_license>
     <project_license>MIT</project_license>
-    <name>madamiru</name>
-    <developer_name>mtkennerly</developer_name>
+    <name>Madamiru</name>
+    <developer id="com.mtkennerly">
+        <name>mtkennerly</name>
+    </developer>
     <summary>Dynamic multi-multimedia player</summary>
     <url type="homepage">https://github.com/mtkennerly/madamiru/</url>
     <url type="bugtracker">https://github.com/mtkennerly/madamiru/issues</url>
+    <url type="vcs-browser">https://github.com/mtkennerly/madamiru/</url>
     <url type="translate">https://crowdin.com/project/madamiru</url>
+    <content_rating type="oars-1.1" />
+    <launchable type="desktop-id">com.mtkennerly.madamiru.desktop</launchable>
     <description>
         <p>Madamiru is a cross-platform media player written in Rust that can automatically play and shuffle multiple videos, images, and songs at once in a grid layout.</p>
         <p>Features:</p>
@@ -20,12 +25,8 @@
             <li>Subtitles are supported within MKV (but not as separate files)</li>
         </ul>
     </description>
-    <categories>
-        <category>AudioVideo</category>
-        <category>Player</category>
-        <category>Music</category>
-    </categories>
     <keywords>
+        <keyword>audio</keyword>
         <keyword>image</keyword>
         <keyword>images</keyword>
         <keyword>media</keyword>
@@ -37,6 +38,7 @@
         <keyword>videos</keyword>
 
         <keyword>grid</keyword>
+        <keyword>play</keyword>
         <keyword>player</keyword>
         <keyword>random</keyword>
         <keyword>shuffle</keyword>
@@ -50,8 +52,6 @@
             <caption>Graphical user interface</caption>
         </screenshot>
     </screenshots>
-    <content_rating type="oars-1.1" />
-    <launchable type="desktop-id">com.mtkennerly.madamiru.desktop</launchable>
     <releases>
         <release version="0.7.0" date="2026-12-04"/>
         <release version="0.6.0" date="2026-11-21"/>
