@@ -7,6 +7,7 @@
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).
 * Fixed:
   * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
+  * On Windows, RivaTuner Statistics Server (RTSS) no longer hooks into Madamiru to show its overlay by default.
 
 ## v0.7.0 (2026-12-04)
 

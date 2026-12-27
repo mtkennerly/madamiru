@@ -14,6 +14,12 @@ fn main() {
         res.compile().unwrap();
     }
 
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-arg-bin=madamiru=/EXPORT:RTSSHooksCompatibility,DATA");
+    }
+
     #[cfg(all(feature = "video", windows, target_env = "msvc"))]
     {
         const DELAYLOAD_DLLS: &[&str] = &[

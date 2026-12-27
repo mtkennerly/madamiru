@@ -17,6 +17,14 @@ mod resource;
 #[cfg(test)]
 mod testing;
 
+/// Opt out of RivaTuner Statistics Server (RTSS) hooking and overlay injection on Windows.
+/// Users can still override this with `ForceHooking=1` in an RTSS profile.
+#[cfg(target_os = "windows")]
+#[used]
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static RTSSHooksCompatibility: u32 = 0;
+
 use crate::{
     gui::Flags,
     prelude::{CONFIG_DIR, VERSION, app_dir},
