@@ -432,7 +432,11 @@ impl StrictPath {
     }
 
     pub fn is_symlink(&self) -> bool {
-        self.as_std_path_buf().map(|x| x.is_symlink()).unwrap_or_default()
+        // Use `access()` instead of `as_std_path_buf()`/`interpret()` because
+        // canonicalization resolves symlinks and would return false for valid links.
+        self.access()
+            .map(|x| std::path::Path::new(&x).is_symlink())
+            .unwrap_or_default()
     }
 
     pub fn exists(&self) -> bool {
@@ -448,17 +452,56 @@ impl StrictPath {
     }
 
     pub fn remove(&self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.is_file() {
-            std::fs::remove_file(self.as_std_path_buf()?)?;
-        } else if self.is_dir() {
-            std::fs::remove_dir_all(self.as_std_path_buf()?)?;
+        let path = self
+            .access()
+            .map_err(|_| std::io::Error::other(format!("Cannot access path: {:?}", self)))?;
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::fs::FileTypeExt;
+                if file_type.is_symlink_dir() {
+                    std::fs::remove_dir(&path)?;
+                } else {
+                    std::fs::remove_file(&path)?;
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            std::fs::remove_file(&path)?;
+        } else if metadata.is_dir() {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    std::fs::remove_dir(&path)?;
+                } else {
+                    std::fs::remove_dir_all(&path)?;
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            std::fs::remove_dir_all(&path)?;
+        } else if metadata.is_file() {
+            std::fs::remove_file(&path)?;
         }
+        self.invalidate_cache();
         Ok(())
     }
 
     pub fn joined(&self, other: &str) -> Self {
+        let raw = if self.raw.starts_with(r"\\?\") || self.raw.starts_with(r"\\.\") {
+            format!("{}/{}", self.raw, other.replace('\\', "/"))
+        } else {
+            format!("{}/{}", self.raw, other).replace('\\', "/")
+        };
         Self {
-            raw: format!("{}/{}", self.raw, other).replace('\\', "/"),
+            raw,
             basis: self.basis.clone(),
             canonical: Arc::new(Mutex::new(None)),
         }
@@ -604,7 +647,10 @@ impl StrictPath {
 
     pub fn parent(&self) -> Option<Self> {
         let popped = self.popped();
-        (self != &popped).then_some(popped)
+        // Compare by analysis rather than raw string. A bare drive root like
+        // "C:" pops to "C:/", a different string that denotes the same location,
+        // and should have no parent, matching the Unix root "/".
+        (self.analyze() != popped.analyze()).then_some(popped)
     }
 
     pub fn parent_if_file(&self) -> Result<Self, StrictPathError> {
@@ -632,7 +678,7 @@ impl StrictPath {
             Utf8WindowsComponent as WComponent,
         };
 
-        if let Some(component) = TypedPath::derive(&self.raw).components().next() {
+        if let Some(component) = TypedPath::derive(self.raw.trim()).components().next() {
             match component {
                 Component::Windows(WComponent::Prefix(_) | WComponent::RootDir)
                 | Component::Unix(UComponent::RootDir) => {
@@ -720,28 +766,34 @@ impl StrictPath {
         self.try_same_content(other).unwrap_or(false)
     }
 
-    pub fn try_same_content(&self, other: &StrictPath) -> Result<bool, Box<dyn std::error::Error>> {
-        use std::io::Read;
+    fn readers_have_same_content(r1: impl std::io::Read, r2: impl std::io::Read) -> Result<bool, std::io::Error> {
+        use std::io::BufRead;
 
-        let f1 = self.open()?;
-        let mut f1r = std::io::BufReader::new(f1);
-        let f2 = other.open()?;
-        let mut f2r = std::io::BufReader::new(f2);
+        let mut f1r = std::io::BufReader::new(r1);
+        let mut f2r = std::io::BufReader::new(r2);
 
-        let mut f1b = [0; 1024];
-        let mut f2b = [0; 1024];
         loop {
-            let f1n = f1r.read(&mut f1b[..])?;
-            let f2n = f2r.read(&mut f2b[..])?;
-
-            if f1n != f2n || f1b.iter().zip(f2b.iter()).any(|(a, b)| a != b) {
+            let b1 = f1r.fill_buf()?;
+            let b2 = f2r.fill_buf()?;
+            if b1.is_empty() && b2.is_empty() {
+                return Ok(true);
+            }
+            if b1.is_empty() || b2.is_empty() {
                 return Ok(false);
             }
-            if f1n == 0 || f2n == 0 {
-                break;
+            let len = b1.len().min(b2.len());
+            if b1[..len] != b2[..len] {
+                return Ok(false);
             }
+            f1r.consume(len);
+            f2r.consume(len);
         }
-        Ok(true)
+    }
+
+    pub fn try_same_content(&self, other: &StrictPath) -> Result<bool, Box<dyn std::error::Error>> {
+        let f1 = self.open()?;
+        let f2 = other.open()?;
+        Ok(Self::readers_have_same_content(f1, f2)?)
     }
 
     pub fn read(&self) -> Option<String> {
@@ -883,6 +935,146 @@ mod tests {
             assert!(StrictPath::new(repo()).exists());
             assert!(StrictPath::new(format!("{}/README.md", repo())).exists());
             assert!(!StrictPath::new(format!("{}/fake", repo())).exists());
+        }
+
+        #[test]
+        fn can_check_if_it_is_a_symlink() {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = StrictPath::from(tmp.path());
+            let file = dir.joined("file.txt");
+            std::fs::File::create(tmp.path().join("file.txt")).unwrap();
+            let missing = dir.joined("missing");
+
+            assert!(!dir.is_symlink());
+            assert!(!file.is_symlink());
+            assert!(!missing.is_symlink());
+
+            #[cfg(unix)]
+            {
+                let target_dir = tmp.path().join("target");
+                std::fs::create_dir(&target_dir).unwrap();
+
+                let valid_link = tmp.path().join("link");
+                std::os::unix::fs::symlink(&target_dir, &valid_link).unwrap();
+
+                let broken_link = tmp.path().join("broken");
+                std::os::unix::fs::symlink(tmp.path().join("nonexistent"), &broken_link).unwrap();
+
+                assert!(StrictPath::from(valid_link.as_path()).is_symlink());
+                assert!(StrictPath::from(broken_link.as_path()).is_symlink());
+            }
+        }
+
+        #[test]
+        fn remove_preserves_symlink_and_junction_targets() {
+            let tmp = tempfile::tempdir().unwrap();
+
+            let regular = StrictPath::from(tmp.path().join("regular.txt"));
+            regular.write_with_content("hello").unwrap();
+            regular.remove().unwrap();
+            assert!(!regular.exists());
+
+            let missing = StrictPath::from(tmp.path().join("does-not-exist"));
+            missing.remove().unwrap();
+
+            #[cfg(unix)]
+            {
+                let target_file = tmp.path().join("target.txt");
+                std::fs::write(&target_file, b"keep-file").unwrap();
+                let link_file = tmp.path().join("link-to-file");
+                std::os::unix::fs::symlink(&target_file, &link_file).unwrap();
+                StrictPath::from(link_file.as_path()).remove().unwrap();
+                assert!(std::fs::symlink_metadata(&link_file).is_err());
+                assert_eq!(b"keep-file", std::fs::read(&target_file).unwrap().as_slice());
+
+                let target_dir = tmp.path().join("target-dir");
+                std::fs::create_dir_all(&target_dir).unwrap();
+                std::fs::write(target_dir.join("inside.txt"), b"keep-dir").unwrap();
+                let link_dir = tmp.path().join("link-to-dir");
+                std::os::unix::fs::symlink(&target_dir, &link_dir).unwrap();
+                StrictPath::from(link_dir.as_path()).remove().unwrap();
+                assert!(std::fs::symlink_metadata(&link_dir).is_err());
+                assert_eq!(
+                    b"keep-dir",
+                    std::fs::read(target_dir.join("inside.txt")).unwrap().as_slice()
+                );
+
+                let broken_link = tmp.path().join("broken-link");
+                std::os::unix::fs::symlink(tmp.path().join("nonexistent"), &broken_link).unwrap();
+                StrictPath::from(broken_link.as_path()).remove().unwrap();
+                assert!(std::fs::symlink_metadata(&broken_link).is_err());
+            }
+
+            #[cfg(target_os = "windows")]
+            {
+                let target_dir = tmp.path().join("target-dir");
+                std::fs::create_dir_all(&target_dir).unwrap();
+                std::fs::write(target_dir.join("inside.txt"), b"keep-dir").unwrap();
+                let junction = tmp.path().join("junction-dir");
+                let status = std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(&junction)
+                    .arg(&target_dir)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                StrictPath::from(junction.as_path()).remove().unwrap();
+                assert!(std::fs::symlink_metadata(&junction).is_err());
+                assert_eq!(
+                    b"keep-dir",
+                    std::fs::read(target_dir.join("inside.txt")).unwrap().as_slice()
+                );
+            }
+        }
+
+        #[test]
+        fn readers_have_same_content_handles_unequal_short_reads() {
+            struct ChunkedReader<'a> {
+                data: &'a [u8],
+                chunk_size: usize,
+            }
+
+            impl std::io::Read for ChunkedReader<'_> {
+                fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                    let n = self.data.len().min(buf.len()).min(self.chunk_size);
+                    buf[..n].copy_from_slice(&self.data[..n]);
+                    self.data = &self.data[n..];
+                    Ok(n)
+                }
+            }
+
+            let payload = b"The quick brown fox jumps over the lazy dog!".repeat(40);
+            let r1 = ChunkedReader {
+                data: &payload,
+                chunk_size: 3,
+            };
+            let r2 = ChunkedReader {
+                data: &payload,
+                chunk_size: 11,
+            };
+            assert!(StrictPath::readers_have_same_content(r1, r2).unwrap());
+
+            let mut different = payload.clone();
+            different[500] ^= 0xff;
+            let r1 = ChunkedReader {
+                data: &payload,
+                chunk_size: 5,
+            };
+            let r2 = ChunkedReader {
+                data: &different,
+                chunk_size: 13,
+            };
+            assert!(!StrictPath::readers_have_same_content(r1, r2).unwrap());
+
+            let r1 = ChunkedReader {
+                data: &payload,
+                chunk_size: 7,
+            };
+            let r2 = ChunkedReader {
+                data: &payload[..payload.len() - 1],
+                chunk_size: 19,
+            };
+            assert!(!StrictPath::readers_have_same_content(r1, r2).unwrap());
         }
 
         #[test]
@@ -1058,6 +1250,18 @@ mod tests {
                 path.access_windows()
             );
             assert_eq!(Err(StrictPathError::Unsupported), path.access_nonwindows());
+
+            let joined = StrictPath::from(r"\\?\UNC\server\share")
+                .joined("foo")
+                .joined(r"bar\baz");
+            assert_eq!(
+                analysis_3(Drive::Windows(r"\\?\UNC\server\share".to_string())),
+                joined.analyze()
+            );
+            assert_eq!(
+                Ok(r"\\?\UNC\server\share\foo\bar\baz".to_string()),
+                joined.access_windows()
+            );
         }
 
         #[test]
@@ -1213,6 +1417,30 @@ mod tests {
             assert_eq!("C:/tmp/foo".to_string(), path.display());
             assert_eq!(Ok(r"C:\tmp\foo".to_string()), path.access_windows());
             assert_eq!(Err(StrictPathError::Unsupported), path.access_nonwindows());
+        }
+
+        #[test]
+        fn is_absolute_ignores_surrounding_whitespace() {
+            assert!(StrictPath::new("/foo/bar").is_absolute());
+            assert!(StrictPath::new(" /foo/bar").is_absolute());
+            assert!(StrictPath::new("C:/foo").is_absolute());
+            assert!(StrictPath::new(" C:/foo").is_absolute());
+            assert!(!StrictPath::new("foo/bar").is_absolute());
+            assert!(!StrictPath::new(" foo/bar").is_absolute());
+
+            assert_eq!(
+                Analysis::new(Some(Drive::Root), vec!["foo".to_string(), "bar".to_string()]),
+                StrictPath::new(" /foo/bar").analyze()
+            );
+        }
+
+        #[test]
+        fn parent_of_a_root_is_none() {
+            assert_eq!(None, StrictPath::new("/").parent());
+            assert_eq!(None, StrictPath::new("C:").parent());
+            assert_eq!(None, StrictPath::new("C:/").parent());
+
+            assert_eq!(Some(StrictPath::new("C:/foo")), StrictPath::new("C:/foo/bar").parent());
         }
 
         #[test]
