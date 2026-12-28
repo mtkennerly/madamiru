@@ -8,6 +8,7 @@ pub type Renderer = iced::Renderer;
 
 pub type Element<'a> = iced::Element<'a, Message, Theme, Renderer>;
 
+pub type AlignedRows<'a> = crate::gui::aligned_rows::AlignedRows<'a, Message, Theme, Renderer>;
 pub type Button<'a> = w::Button<'a, Message, Theme, Renderer>;
 pub type Checkbox<'a> = w::Checkbox<'a, Message, Theme, Renderer>;
 pub type Column<'a> = w::Column<'a, Message, Theme, Renderer>;

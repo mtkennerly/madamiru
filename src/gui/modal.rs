@@ -16,7 +16,10 @@ use crate::{
         icon::Icon,
         shortcuts::{Shortcut, TextHistory},
         style,
-        widget::{Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, number_input, pick_list, text},
+        widget::{
+            AlignedRows, Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, number_input, pick_list,
+            text,
+        },
     },
     lang::{self, Language},
     media::{self, Media},
@@ -37,6 +40,19 @@ pub fn scroll_down() -> Task<Message> {
         (*SCROLLABLE).clone(),
         scrollable::AbsoluteOffset { x: 0.0, y: f32::MAX },
     )
+}
+
+fn aligned_rows<'a>(rows: Vec<(Element<'a>, Option<Element<'a>>)>) -> AlignedRows<'a> {
+    let mut aligned = AlignedRows::new()
+        .col_spacing(10.0)
+        .row_spacing(10.0)
+        .max_label_width(350.0);
+
+    for (label, control) in rows {
+        aligned = aligned.push(label, control);
+    }
+
+    aligned
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +300,26 @@ impl Modal {
                     ));
                 }
 
+                let mut vis_rows = vec![(
+                    text(lang::field(&lang::thing::mode())).into(),
+                    Some(mode_controls.into()),
+                )];
+                if vis_mode != VisualizerMode::Off {
+                    vis_rows.push((
+                        text(lang::field(&lang::thing::theme())).into(),
+                        Some(
+                            pick_list(
+                                OverrideChoice::all(Theme::EXPLICIT),
+                                Some(OverrideChoice(config.playback.visualizer.theme)),
+                                |choice| Message::Config {
+                                    event: config::Event::VisualizerTheme(choice.0),
+                                },
+                            )
+                            .into(),
+                        ),
+                    ));
+                }
+
                 let mut vis_col = Column::new()
                     .spacing(10)
                     .push(
@@ -292,39 +328,24 @@ impl Modal {
                             .spacing(10)
                             .push(text(lang::field(&lang::thing::visualizer())))
                             .push(
-                                button::icon(Icon::FolderOpen)
-                                    .on_press(Message::OpenCustomVisualizersDir)
-                                    .tooltip(lang::action::open_visualizer_folder()),
-                            )
-                            .push(
-                                button::icon(Icon::Refresh)
-                                    .on_press(Message::ReloadCustomVisualizers)
-                                    .tooltip(lang::action::reload_custom_visualizers()),
+                                Row::new()
+                                    .align_y(Alignment::Center)
+                                    .spacing(4)
+                                    .push(
+                                        button::icon(Icon::FolderOpen)
+                                            .padding(4)
+                                            .on_press(Message::OpenCustomVisualizersDir)
+                                            .tooltip(lang::action::open_visualizer_folder()),
+                                    )
+                                    .push(
+                                        button::icon(Icon::Refresh)
+                                            .padding(4)
+                                            .on_press(Message::ReloadCustomVisualizers)
+                                            .tooltip(lang::action::reload_custom_visualizers()),
+                                    ),
                             ),
                     )
-                    .push(
-                        Row::new()
-                            .align_y(Alignment::Center)
-                            .spacing(20)
-                            .push(text(lang::field(&lang::thing::mode())))
-                            .push(mode_controls),
-                    );
-
-                if vis_mode != VisualizerMode::Off {
-                    vis_col = vis_col.push(
-                        Row::new()
-                            .align_y(Alignment::Center)
-                            .spacing(20)
-                            .push(text(lang::field(&lang::thing::theme())))
-                            .push(pick_list(
-                                OverrideChoice::all(Theme::EXPLICIT),
-                                Some(OverrideChoice(config.playback.visualizer.theme)),
-                                |choice| Message::Config {
-                                    event: config::Event::VisualizerTheme(choice.0),
-                                },
-                            )),
-                    );
-                }
+                    .push(aligned_rows(vis_rows));
 
                 if vis_mode == VisualizerMode::Random {
                     vis_col = vis_col.push(text(lang::field(&lang::state::built_in())));
@@ -365,32 +386,32 @@ impl Modal {
                             Column::new()
                                 .spacing(10)
                                 .padding(10)
-                                .push(
-                                    Row::new()
-                                        .align_y(Alignment::Center)
-                                        .spacing(20)
-                                        .push(text(lang::field(&lang::thing::language())))
-                                        .push(pick_list(Language::ALL, Some(config.view.language), |value| {
-                                            Message::Config {
-                                                event: config::Event::Language(value),
-                                            }
-                                        })),
-                                )
-                                .push(
-                                    Row::new()
-                                        .align_y(Alignment::Center)
-                                        .spacing(20)
-                                        .push(text(lang::field(&lang::thing::theme())))
-                                        .push(pick_list(Theme::ALL, Some(config.view.theme), |value| {
-                                            Message::Config {
+                                .push(aligned_rows(vec![
+                                    (
+                                        text(lang::field(&lang::thing::language())).into(),
+                                        Some(
+                                            pick_list(Language::ALL, Some(config.view.language), |value| {
+                                                Message::Config {
+                                                    event: config::Event::Language(value),
+                                                }
+                                            })
+                                            .into(),
+                                        ),
+                                    ),
+                                    (
+                                        text(lang::field(&lang::thing::theme())).into(),
+                                        Some(
+                                            pick_list(Theme::ALL, Some(config.view.theme), |value| Message::Config {
                                                 event: config::Event::Theme(value),
-                                            }
-                                        })),
-                                )
+                                            })
+                                            .into(),
+                                        ),
+                                    ),
+                                ]))
                                 .push(
                                     Row::new()
                                         .align_y(Alignment::Center)
-                                        .spacing(20)
+                                        .spacing(10)
                                         .push(checkbox(
                                             lang::action::check_for_updates(),
                                             config.release.check,
@@ -400,9 +421,9 @@ impl Modal {
                                         ))
                                         .push(
                                             button::icon(Icon::OpenInBrowser)
+                                                .padding(4)
                                                 .on_press(Message::OpenUrl(RELEASE_URL.to_string()))
-                                                .tooltip(lang::action::view_releases())
-                                                .padding([0, 10]),
+                                                .tooltip(lang::action::view_releases()),
                                         ),
                                 )
                                 .push(checkbox(
@@ -433,69 +454,65 @@ impl Modal {
                                         event: config::Event::ShowMediaBorders(value),
                                     },
                                 ))
-                                .push(
-                                    Row::new()
-                                        .spacing(10)
-                                        .push(
-                                            Column::new()
+                                .push(aligned_rows(vec![
+                                    (
+                                        text(lang::field(&lang::thing::media_padding())).into(),
+                                        Some(
+                                            Row::new()
                                                 .spacing(10)
-                                                .push(text(lang::field(&lang::thing::media_padding())))
-                                                .push(text(lang::field(&lang::thing::grid_padding())))
-                                                .push(text(lang::field(&lang::thing::group_padding()))),
-                                        )
-                                        .push(
-                                            Column::new()
-                                                .spacing(10)
+                                                .align_y(Alignment::Center)
                                                 .push(
-                                                    Row::new()
-                                                        .spacing(10)
-                                                        .push(
-                                                            iced::widget::slider(
-                                                                0..=10,
-                                                                config.view.media_padding,
-                                                                |value| Message::Config {
-                                                                    event: config::Event::MediaPadding(value),
-                                                                },
-                                                            )
-                                                            .step(1)
-                                                            .width(150),
-                                                        )
-                                                        .push(text(config.view.media_padding)),
+                                                    iced::widget::slider(0..=10, config.view.media_padding, |value| {
+                                                        Message::Config {
+                                                            event: config::Event::MediaPadding(value),
+                                                        }
+                                                    })
+                                                    .step(1)
+                                                    .width(150),
                                                 )
-                                                .push(
-                                                    Row::new()
-                                                        .spacing(10)
-                                                        .push(
-                                                            iced::widget::slider(
-                                                                0..=10,
-                                                                config.view.grid_padding,
-                                                                |value| Message::Config {
-                                                                    event: config::Event::GridPadding(value),
-                                                                },
-                                                            )
-                                                            .step(1)
-                                                            .width(150),
-                                                        )
-                                                        .push(text(config.view.grid_padding)),
-                                                )
-                                                .push(
-                                                    Row::new()
-                                                        .spacing(10)
-                                                        .push(
-                                                            iced::widget::slider(
-                                                                0..=10,
-                                                                config.view.group_padding,
-                                                                |value| Message::Config {
-                                                                    event: config::Event::GroupPadding(value),
-                                                                },
-                                                            )
-                                                            .step(1)
-                                                            .width(150),
-                                                        )
-                                                        .push(text(config.view.group_padding)),
-                                                ),
+                                                .push(text(config.view.media_padding))
+                                                .into(),
                                         ),
-                                ),
+                                    ),
+                                    (
+                                        text(lang::field(&lang::thing::grid_padding())).into(),
+                                        Some(
+                                            Row::new()
+                                                .spacing(10)
+                                                .align_y(Alignment::Center)
+                                                .push(
+                                                    iced::widget::slider(0..=10, config.view.grid_padding, |value| {
+                                                        Message::Config {
+                                                            event: config::Event::GridPadding(value),
+                                                        }
+                                                    })
+                                                    .step(1)
+                                                    .width(150),
+                                                )
+                                                .push(text(config.view.grid_padding))
+                                                .into(),
+                                        ),
+                                    ),
+                                    (
+                                        text(lang::field(&lang::thing::group_padding())).into(),
+                                        Some(
+                                            Row::new()
+                                                .spacing(10)
+                                                .align_y(Alignment::Center)
+                                                .push(
+                                                    iced::widget::slider(0..=10, config.view.group_padding, |value| {
+                                                        Message::Config {
+                                                            event: config::Event::GroupPadding(value),
+                                                        }
+                                                    })
+                                                    .step(1)
+                                                    .width(150),
+                                                )
+                                                .push(text(config.view.group_padding))
+                                                .into(),
+                                        ),
+                                    ),
+                                ])),
                         )
                         .class(style::Container::Control),
                     )
@@ -545,53 +562,31 @@ impl Modal {
                     .push(text(lang::field(&lang::thing::image())))
                     .push(
                         Container::new(
-                            Row::new()
-                                .spacing(20)
-                                .padding(10)
-                                .push(
-                                    Column::new()
-                                        .spacing(10)
-                                        .push(
-                                            Container::new(text(lang::field(
-                                                &lang::action::play_for_this_many_seconds(),
-                                            )))
-                                            .height(30)
-                                            .align_y(Alignment::Center),
-                                        )
-                                        .push(
-                                            Container::new(text(lang::field(&lang::thing::minimum_animation_loops())))
-                                                .height(30)
-                                                .align_y(Alignment::Center),
-                                        ),
-                                )
-                                .push(
-                                    Column::new()
-                                        .spacing(10)
-                                        .push(
-                                            Container::new(number_input(
-                                                config.playback.image_duration.get().min(i32::MAX as usize) as i32,
-                                                1..=86400,
-                                                |value| Message::Config {
-                                                    event: config::Event::ImageDuration(
-                                                        NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN),
-                                                    ),
-                                                },
-                                            ))
-                                            .height(30)
-                                            .align_y(Alignment::Center),
-                                        )
-                                        .push(
-                                            Container::new(number_input(
-                                                config.playback.minimum_animation_loops.min(i32::MAX as usize) as i32,
-                                                0..=1000,
-                                                |value| Message::Config {
-                                                    event: config::Event::MinimumAnimationLoops(value.max(0) as usize),
-                                                },
-                                            ))
-                                            .height(30)
-                                            .align_y(Alignment::Center),
-                                        ),
+                            aligned_rows(vec![
+                                (
+                                    text(lang::field(&lang::action::play_for_this_many_seconds())).into(),
+                                    Some(number_input(
+                                        config.playback.image_duration.get().min(i32::MAX as usize) as i32,
+                                        1..=86400,
+                                        |value| Message::Config {
+                                            event: config::Event::ImageDuration(
+                                                NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN),
+                                            ),
+                                        },
+                                    )),
                                 ),
+                                (
+                                    text(lang::field(&lang::thing::minimum_animation_loops())).into(),
+                                    Some(number_input(
+                                        config.playback.minimum_animation_loops.min(i32::MAX as usize) as i32,
+                                        0..=1000,
+                                        |value| Message::Config {
+                                            event: config::Event::MinimumAnimationLoops(value.max(0) as usize),
+                                        },
+                                    )),
+                                ),
+                            ])
+                            .padding(10),
                         )
                         .class(style::Container::Control),
                     );
@@ -605,25 +600,31 @@ impl Modal {
                 for (index, source) in settings.sources.iter().enumerate() {
                     col = col.push(
                         Row::new()
-                            .spacing(20)
+                            .spacing(10)
                             .align_y(alignment::Vertical::Center)
                             .push(
                                 Row::new()
-                                    .spacing(10)
+                                    .spacing(4)
                                     .align_y(alignment::Vertical::Center)
-                                    .push(button::move_up(
-                                        |action| Message::Modal {
-                                            event: Event::EditedSource { action },
-                                        },
-                                        index,
-                                    ))
-                                    .push(button::move_down(
-                                        |action| Message::Modal {
-                                            event: Event::EditedSource { action },
-                                        },
-                                        index,
-                                        settings.sources.len(),
-                                    ))
+                                    .push(
+                                        button::move_up(
+                                            |action| Message::Modal {
+                                                event: Event::EditedSource { action },
+                                            },
+                                            index,
+                                        )
+                                        .padding(4),
+                                    )
+                                    .push(
+                                        button::move_down(
+                                            |action| Message::Modal {
+                                                event: Event::EditedSource { action },
+                                            },
+                                            index,
+                                            settings.sources.len(),
+                                        )
+                                        .padding(4),
+                                    )
                                     .push(pick_list(media::SourceKind::ALL, Some(source.kind()), move |kind| {
                                         Message::Modal {
                                             event: Event::EditedSourceKind { index, kind },
@@ -632,20 +633,26 @@ impl Modal {
                             )
                             .push(UndoSubject::Source { index }.view(&histories.sources[index].current()))
                             .push({
-                                let mut actions = Row::new().spacing(10).align_y(alignment::Vertical::Center);
+                                let mut actions = Row::new().spacing(4).align_y(alignment::Vertical::Center);
                                 match source {
                                     media::Source::Path { path, .. } => {
                                         actions = actions
-                                            .push(button::choose_folder(
-                                                BrowseSubject::Source { index },
-                                                media::fill_placeholders_in_path(path, playlist),
-                                                modifiers,
-                                            ))
-                                            .push(button::choose_file(
-                                                BrowseFileSubject::Source { index },
-                                                media::fill_placeholders_in_path(path, playlist),
-                                                modifiers,
-                                            ));
+                                            .push(
+                                                button::choose_folder(
+                                                    BrowseSubject::Source { index },
+                                                    media::fill_placeholders_in_path(path, playlist),
+                                                    modifiers,
+                                                )
+                                                .padding(4),
+                                            )
+                                            .push(
+                                                button::choose_file(
+                                                    BrowseFileSubject::Source { index },
+                                                    media::fill_placeholders_in_path(path, playlist),
+                                                    modifiers,
+                                                )
+                                                .padding(4),
+                                            );
                                     }
                                     media::Source::Glob { .. } => {}
                                 }
@@ -655,6 +662,7 @@ impl Modal {
                                             media::SourceOrder::Random => Icon::Shuffle,
                                             media::SourceOrder::Sequential => Icon::FormatListNumbered,
                                         })
+                                        .padding(4)
                                         .tooltip(source.order().to_string())
                                         .on_press(Message::Modal {
                                             event: Event::EditedSourceOrder {
@@ -665,6 +673,7 @@ impl Modal {
                                     )
                                     .push(
                                         button::icon(Icon::Close)
+                                            .padding(4)
                                             .on_press(Message::Modal {
                                                 event: Event::EditedSource {
                                                     action: EditAction::Remove(index),
@@ -676,7 +685,7 @@ impl Modal {
                     );
                 }
 
-                col = col.push(button::icon(Icon::Add).on_press(Message::Modal {
+                col = col.push(button::icon(Icon::Add).padding(4).on_press(Message::Modal {
                     event: Event::EditedSource {
                         action: EditAction::Add,
                     },
@@ -689,58 +698,53 @@ impl Modal {
             } => {
                 let fixed_limit = settings.orientation_limit.fixed();
 
-                col = col
-                    .push(
-                        Row::new()
-                            .align_y(Alignment::Center)
-                            .spacing(20)
-                            .push(text(lang::field(&lang::thing::orientation())))
-                            .push(pick_list(
-                                playlist::Orientation::ALL,
-                                Some(settings.orientation),
-                                |orientation| Message::Modal {
+                col = col.push(aligned_rows(vec![
+                    (
+                        text(lang::field(&lang::thing::orientation())).into(),
+                        Some(
+                            pick_list(playlist::Orientation::ALL, Some(settings.orientation), |orientation| {
+                                Message::Modal {
                                     event: Event::EditedGridOrientation { orientation },
-                                },
-                            )),
-                    )
-                    .push(
-                        Row::new()
-                            .align_y(Alignment::Center)
-                            .spacing(20)
-                            .push(checkbox(
-                                if fixed_limit.is_some() {
-                                    lang::field(&lang::thing::items_per_line())
-                                } else {
-                                    lang::thing::items_per_line()
-                                },
-                                fixed_limit.is_some(),
-                                |fixed| Message::Modal {
-                                    event: Event::EditedGridOrientationLimitKind { fixed },
-                                },
-                            ))
-                            .push(fixed_limit.map(|limit| {
-                                number_input(limit.get().min(i32::MAX as usize) as i32, 1..=100, |value| {
-                                    Message::Modal {
-                                        event: Event::EditedGridOrientationLimit {
-                                            limit: NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN),
-                                        },
-                                    }
-                                })
-                            })),
-                    )
-                    .push(
-                        Row::new()
-                            .align_y(Alignment::Center)
-                            .spacing(20)
-                            .push(text(lang::field(&lang::thing::content_fit())))
-                            .push(pick_list(
-                                playlist::ContentFit::ALL,
-                                Some(settings.content_fit),
-                                |content_fit| Message::Modal {
+                                }
+                            })
+                            .into(),
+                        ),
+                    ),
+                    (
+                        checkbox(
+                            if fixed_limit.is_some() {
+                                lang::field(&lang::thing::items_per_line())
+                            } else {
+                                lang::thing::items_per_line()
+                            },
+                            fixed_limit.is_some(),
+                            |fixed| Message::Modal {
+                                event: Event::EditedGridOrientationLimitKind { fixed },
+                            },
+                        )
+                        .into(),
+                        fixed_limit.map(|limit| {
+                            number_input(limit.get().min(i32::MAX as usize) as i32, 1..=100, |value| {
+                                Message::Modal {
+                                    event: Event::EditedGridOrientationLimit {
+                                        limit: NonZeroUsize::new(value as usize).unwrap_or(NonZeroUsize::MIN),
+                                    },
+                                }
+                            })
+                        }),
+                    ),
+                    (
+                        text(lang::field(&lang::thing::content_fit())).into(),
+                        Some(
+                            pick_list(playlist::ContentFit::ALL, Some(settings.content_fit), |content_fit| {
+                                Message::Modal {
                                     event: Event::EditedGridContentFit { content_fit },
-                                },
-                            )),
-                    );
+                                }
+                            })
+                            .into(),
+                        ),
+                    ),
+                ]));
             }
             Self::GridSettings {
                 tab: GridTab::Visualizer,
@@ -771,29 +775,28 @@ impl Modal {
                     ));
                 }
 
-                col = col.push(
-                    Row::new()
-                        .align_y(Alignment::Center)
-                        .spacing(20)
-                        .push(text(lang::field(&lang::thing::mode())))
-                        .push(mode_controls),
-                );
+                let mut rows = vec![(
+                    text(lang::field(&lang::thing::mode())).into(),
+                    Some(mode_controls.into()),
+                )];
 
                 if effective_mode != VisualizerMode::Off {
-                    col = col.push(
-                        Row::new()
-                            .align_y(Alignment::Center)
-                            .spacing(20)
-                            .push(text(lang::field(&lang::thing::theme())))
-                            .push(pick_list(
+                    rows.push((
+                        text(lang::field(&lang::thing::theme())).into(),
+                        Some(
+                            pick_list(
                                 OverrideChoice::all(Theme::EXPLICIT),
                                 Some(OverrideChoice(settings.visualizer.theme)),
                                 |choice| Message::Modal {
                                     event: Event::EditedGridVisualizerTheme { theme: choice.0 },
                                 },
-                            )),
-                    );
+                            )
+                            .into(),
+                        ),
+                    ));
                 }
+
+                col = col.push(aligned_rows(rows));
             }
             Self::GridMedia { sources, .. } => {
                 col = col.spacing(2);
@@ -807,16 +810,16 @@ impl Modal {
                 for media in all_media {
                     col = col.push(
                         Row::new()
-                            .spacing(10)
+                            .spacing(6)
                             .align_y(Alignment::Center)
                             .push(if collection.is_error(media) {
-                                button::icon(Icon::Error)
+                                button::icon(Icon::Error).padding(4)
                             } else {
-                                button::icon(Icon::Play).on_press_maybe((!active_media.contains(media)).then(|| {
-                                    Message::Modal {
+                                button::icon(Icon::Play).padding(4).on_press_maybe(
+                                    (!active_media.contains(media)).then(|| Message::Modal {
                                         event: Event::PlayMedia(media.clone()),
-                                    }
-                                }))
+                                    }),
+                                )
                             })
                             .push(
                                 match media.category() {
@@ -828,7 +831,7 @@ impl Modal {
                                 }
                                 .small_control(),
                             )
-                            .push(button::open_path(media.path().clone(), modifiers))
+                            .push(button::open_path(media.path().clone(), modifiers).padding(4))
                             .push(text(media.path().raw())),
                     );
                 }

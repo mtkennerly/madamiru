@@ -15,6 +15,7 @@
   * Closing the app within 1 second of editing a setting could discard the unsaved change.
   * CLI: Passing a relative path to `--config` (or an invalid `RUST_LOG` value) crashed on startup.
   * Deleting a source row while its browse dialog was open crashed when confirming the selection.
+  * Improved spacing within menus.
 
 ## v0.7.0 (2026-12-04)
 

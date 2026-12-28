@@ -1,3 +1,4 @@
+mod aligned_rows;
 mod app;
 mod button;
 mod common;
