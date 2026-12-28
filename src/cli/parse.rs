@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{num::NonZeroUsize, path::PathBuf};
 
 use crate::{
     media::{SourceFilter, SourceOrder},
@@ -108,6 +108,10 @@ pub struct Cli {
     #[clap(long)]
     pub recursive: bool,
 
+    /// Number of players to open when not loading a playlist.
+    #[clap(long, value_name = "COUNT")]
+    pub players: Option<NonZeroUsize>,
+
     #[clap(subcommand)]
     pub sub: Option<Subcommand>,
 }
@@ -157,9 +161,17 @@ mod tests {
                 order: SourceOrder::Random,
                 media: vec![],
                 recursive: false,
+                players: None,
                 sub: None,
             },
         );
+    }
+
+    #[test]
+    fn parses_players_flag() {
+        let cli = Cli::parse_from(["madamiru", "--players", "4"]);
+        assert_eq!(NonZeroUsize::new(4), cli.players);
+        assert!(Cli::try_parse_from(["madamiru", "--players", "0"]).is_err());
     }
 
     #[test]

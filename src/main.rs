@@ -293,7 +293,10 @@ fn main() {
 
             match load_config_gui() {
                 Ok(Some(config)) => {
-                    let flags = Flags { sources };
+                    let flags = Flags {
+                        sources,
+                        players: args.players,
+                    };
                     gui::run(flags, config);
                 }
                 Ok(None) => {

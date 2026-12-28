@@ -411,6 +411,7 @@ impl Grid {
         self.players
             .iter()
             .enumerate()
+            .filter(|(_, player)| !player.is_idle())
             .map(|(i, _player)| player::Id(i))
             .collect()
     }
@@ -476,14 +477,17 @@ impl Grid {
             return Err(Error::NoMediaAvailable);
         };
 
-        match Player::new(&media, &playback, custom_visualizers) {
-            Ok(player) => {
-                self.players.push(player);
-            }
+        let player = match Player::new(&media, &playback, custom_visualizers) {
+            Ok(player) => player,
             Err(player) => {
                 collection.mark_error(&media);
-                self.players.push(player);
+                player
             }
+        };
+        if let Some(slot) = self.players.iter_mut().find(|p| p.is_idle()) {
+            *slot = player;
+        } else {
+            self.players.push(player);
         }
 
         Ok(())
@@ -503,14 +507,17 @@ impl Grid {
 
         let playback = self.playback(playback);
 
-        match Player::new(&media, &playback, custom_visualizers) {
-            Ok(player) => {
-                self.players.push(player);
-            }
+        let player = match Player::new(&media, &playback, custom_visualizers) {
+            Ok(player) => player,
             Err(player) => {
                 collection.mark_error(&media);
-                self.players.push(player);
+                player
             }
+        };
+        if let Some(slot) = self.players.iter_mut().find(|p| p.is_idle()) {
+            *slot = player;
+        } else {
+            self.players.push(player);
         }
 
         true
@@ -612,6 +619,7 @@ impl Grid {
                         }
                         player::Update::Close => {
                             self.remove(player_id);
+                            self.players.retain(|player| !player.is_idle());
                             Some(Update::PlayerClosed)
                         }
                         player::Update::VisualizerOverrideCleared => {
@@ -695,41 +703,42 @@ impl Grid {
         let padding = view_config.media_padding as u16;
         let vis_theme = self.visualizer.effective_theme(vis_config);
 
-        let body = if self.players.is_empty() {
+        let items: Vec<_> = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, player)| !player.is_idle())
+            .map(|(i, player)| {
+                let player_id = player::Id(i);
+                let selected_player = selected_player == Some(player_id);
+                Container::new(player.view(
+                    grid_id,
+                    player_id,
+                    selected || selected_player,
+                    obscured,
+                    self.content_fit,
+                    self.orientation,
+                    self.orientation_limit,
+                    spacing,
+                    theme,
+                    vis_theme,
+                    custom_visualizers,
+                ))
+                .padding(padding)
+                .class(style::Container::Player {
+                    selected: selected_player,
+                })
+                .into()
+            })
+            .collect();
+
+        let body = if items.is_empty() {
             Container::new("")
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(padding)
                 .class(style::Container::Player { selected: false })
         } else {
-            let items = self
-                .players
-                .iter()
-                .enumerate()
-                .map(|(i, player)| {
-                    let player_id = player::Id(i);
-                    let selected_player = selected_player == Some(player_id);
-                    Container::new(player.view(
-                        grid_id,
-                        player_id,
-                        selected || selected_player,
-                        obscured,
-                        self.content_fit,
-                        self.orientation,
-                        self.orientation_limit,
-                        spacing,
-                        theme,
-                        vis_theme,
-                        custom_visualizers,
-                    ))
-                    .padding(padding)
-                    .class(style::Container::Player {
-                        selected: selected_player,
-                    })
-                    .into()
-                })
-                .collect();
-
             arrange(items, self.orientation, self.orientation_limit, spacing)
         };
 
@@ -891,5 +900,60 @@ mod tests {
         // Appending a new default source inherits the existing group's aggregate filter.
         let settings = settings.with_source(media::Source::new_path(StrictPath::new("/more")));
         assert_eq!(video_only, settings.sources[1].filter());
+    }
+
+    #[test]
+    fn idle_players_are_hidden_from_player_ids_and_dropped_on_manual_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let file1 = dir.path().join("01.svg");
+        let file2 = dir.path().join("02.svg");
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        std::fs::write(&file1, svg).unwrap();
+        std::fs::write(&file2, svg).unwrap();
+
+        let source = media::Source::new_path(StrictPath::from(dir.path()));
+        let settings = Settings::default().with_source(source.clone());
+        let mut grid = Grid::new_with_players(&settings, 5);
+
+        let mut collection = media::Collection::default();
+        collection.insert(
+            source.clone(),
+            Media::Svg {
+                path: StrictPath::from(file1.as_path()).normalized(),
+            },
+        );
+        collection.insert(
+            source,
+            Media::Svg {
+                path: StrictPath::from(file2.as_path()).normalized(),
+            },
+        );
+
+        let playback = Playback::default();
+        let custom_visualizers = CustomVisualizers::default();
+        grid.refresh(
+            &mut collection,
+            &playback,
+            media::RefreshContext::Launch,
+            &custom_visualizers,
+        );
+
+        // 5 total slots preserved, but only the 2 active players are exposed as visible IDs.
+        assert_eq!(5, grid.total_players());
+        assert_eq!(vec![player::Id(0), player::Id(1)], grid.player_ids());
+
+        // Manually closing one active player also drops the 3 hidden idle slots.
+        let update = grid.update(
+            Event::Player {
+                player_id: player::Id(0),
+                event: player::Event::Close,
+            },
+            &mut collection,
+            &playback,
+            &custom_visualizers,
+        );
+        assert!(matches!(update, Some(Update::PlayerClosed)));
+        assert_eq!(1, grid.total_players());
+        assert_eq!(vec![player::Id(0)], grid.player_ids());
     }
 }

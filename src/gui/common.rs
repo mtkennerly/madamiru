@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    num::NonZeroUsize,
+    time::{Duration, Instant},
+};
 
 use iced::{
     Length,
@@ -26,6 +29,7 @@ const ERROR_ICON: text_input::Icon<iced::Font> = text_input::Icon {
 #[derive(Clone, Debug, Default)]
 pub struct Flags {
     pub sources: Vec<media::Source>,
+    pub players: Option<NonZeroUsize>,
 }
 
 #[derive(Debug, Clone)]

@@ -180,7 +180,11 @@ impl App {
             },
             None => {
                 let grid_settings = grid::Settings::default().with_sources(sources.clone());
-                let (grids, grid_id) = pane_grid::State::new(Grid::new(&grid_settings));
+                let grid = match flags.players {
+                    Some(players) => Grid::new_with_players(&grid_settings, players.get()),
+                    None => Grid::new(&grid_settings),
+                };
+                let (grids, grid_id) = pane_grid::State::new(grid);
 
                 if sources.is_empty() {
                     modals.push(Modal::new_grid_settings(grid_id, grid_settings));

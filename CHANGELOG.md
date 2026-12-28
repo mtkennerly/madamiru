@@ -5,9 +5,11 @@
     On the CLI, you can pass `--media audio` to enable only that media type.
   * You can now enable subfolder recursion for plain path sources.
     On the CLI, you can pass `--recursive` to enable this.
+  * CLI: You can now pass `--players <COUNT>` to open multiple players on launch.
   * Number inputs now have plus/minus buttons and support up/down arrow keys, in addition to editing directly as text.
   * You can now set the theme to `System` to match the computer's light/dark mode.
 * Changed:
+  * Idle players are now hidden instead of taking up space when a group has fewer media items than player slots.
   * Sequential sources now use case-insensitive natural sorting (e.g., `ep2` before `ep10`).
   * The Mac download is now packaged as `Madamiru.app` for more standard integration.
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).

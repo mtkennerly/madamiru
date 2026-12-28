@@ -696,6 +696,10 @@ impl Player {
         }
     }
 
+    pub fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle { .. })
+    }
+
     pub fn is_error(&self) -> bool {
         match self {
             Self::Idle { .. } => false,
