@@ -884,22 +884,23 @@ impl Modal {
         row.spacing(20).padding([0, 30]).into()
     }
 
-    fn content(
-        &self,
-        viewport: iced::Size,
+    fn content<'a>(
+        &'a self,
+        title: Option<Element<'a>>,
+        max_body_height: f32,
         config: &Config,
         modifiers: &Modifiers,
         playlist: Option<&StrictPath>,
         collection: &media::Collection,
         active_media: HashSet<&Media>,
         custom_visualizers: &CustomVisualizers,
-    ) -> Container {
+    ) -> Container<'a> {
         Container::new(
             Column::new()
                 .spacing(30)
                 .padding(padding::top(30).bottom(30))
                 .align_x(Alignment::Center)
-                .push(self.title(config))
+                .push(title)
                 .push(
                     self.body(
                         config,
@@ -912,7 +913,7 @@ impl Modal {
                     .map(|body| {
                         Container::new(Scrollable::new(body.padding([0, 30])).id((*SCROLLABLE).clone()))
                             .padding(padding::right(5))
-                            .max_height(viewport.height - 300.0)
+                            .max_height(max_body_height)
                     }),
                 )
                 .push(Container::new(self.controls())),
@@ -1077,6 +1078,9 @@ impl Modal {
         active_media: HashSet<&Media>,
         custom_visualizers: &CustomVisualizers,
     ) -> Element {
+        let title = self.title(config);
+        let layout = modal_layout(viewport, title.is_some());
+
         Stack::new()
             .push({
                 let mut area = mouse_area(
@@ -1094,7 +1098,8 @@ impl Modal {
             })
             .push(
                 Container::new(opaque(self.content(
-                    viewport,
+                    title,
+                    layout.max_body_height,
                     config,
                     modifiers,
                     playlist,
@@ -1103,9 +1108,28 @@ impl Modal {
                     custom_visualizers,
                 )))
                 .center(Length::Fill)
-                .padding([0.0, (100.0 + viewport.width - 640.0).clamp(0.0, 100.0)]),
+                .padding([layout.vertical_padding, layout.horizontal_padding]),
             )
             .into()
+    }
+}
+
+struct ModalLayout {
+    horizontal_padding: f32,
+    vertical_padding: f32,
+    max_body_height: f32,
+}
+
+fn modal_layout(viewport: iced::Size, has_title: bool) -> ModalLayout {
+    let horizontal_padding = ((viewport.width - 600.0) / 2.0).clamp(20.0, 100.0);
+    let vertical_padding = ((viewport.height - 440.0) / 2.0).clamp(20.0, 60.0);
+    let chrome_height = if has_title { 190.0 } else { 130.0 };
+    let max_body_height = (viewport.height - 2.0 * vertical_padding - chrome_height).max(50.0);
+
+    ModalLayout {
+        horizontal_padding,
+        vertical_padding,
+        max_body_height,
     }
 }
 
@@ -1174,6 +1198,37 @@ mod tests {
                 assert_eq!("/keep", settings.sources[0].raw());
             }
             _ => panic!("expected GridSettings modal"),
+        }
+    }
+
+    #[test]
+    fn modal_layout_scales_monotonically_with_viewport() {
+        let mut prev_available_width = 0.0;
+        for width in (480..=1200).step_by(10) {
+            let w = width as f32;
+            let layout = modal_layout(iced::Size::new(w, 600.0), false);
+            assert!((20.0..=100.0).contains(&layout.horizontal_padding));
+            let available_width = w - 2.0 * layout.horizontal_padding;
+            assert!(
+                available_width >= prev_available_width,
+                "available width decreased at width={w}: {available_width} < {prev_available_width}"
+            );
+            prev_available_width = available_width;
+        }
+
+        for has_title in [false, true] {
+            let mut prev_body_height = 0.0;
+            for height in (360..=900).step_by(10) {
+                let h = height as f32;
+                let layout = modal_layout(iced::Size::new(930.0, h), has_title);
+                assert!((20.0..=60.0).contains(&layout.vertical_padding));
+                assert!(
+                    layout.max_body_height >= prev_body_height,
+                    "max body height decreased at height={h} (has_title={has_title}): {} < {prev_body_height}",
+                    layout.max_body_height
+                );
+                prev_body_height = layout.max_body_height;
+            }
         }
     }
 }

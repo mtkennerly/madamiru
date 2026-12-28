@@ -16,6 +16,7 @@
   * CLI: Passing a relative path to `--config` (or an invalid `RUST_LOG` value) crashed on startup.
   * Deleting a source row while its browse dialog was open crashed when confirming the selection.
   * Improved spacing within menus.
+  * Modals now resize more smoothly and don't touch the window edges.
 
 ## v0.7.0 (2026-12-04)
 
