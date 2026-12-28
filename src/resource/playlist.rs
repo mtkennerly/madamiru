@@ -281,6 +281,7 @@ mod tests {
                     sources:
                       - path:
                           path: tmp
+                          recursive: true
                           order: sequential
                           filter:
                             audio: false
@@ -299,6 +300,7 @@ mod tests {
         .unwrap();
 
         let mut source = media::Source::new_path(StrictPath::new("tmp"));
+        source.set_recursive(true);
         source.set_order(media::SourceOrder::Sequential);
         source.set_filter(media::SourceFilter {
             audio: false,

@@ -111,7 +111,7 @@ impl SourceFilter {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourceKey {
-    Path(StrictPath),
+    Path { path: StrictPath, recursive: bool },
     Glob(String),
 }
 
@@ -122,6 +122,8 @@ pub enum SourceKey {
 pub enum Source {
     Path {
         path: StrictPath,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        recursive: bool,
         #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
         order: SourceOrder,
         #[serde(default, skip_serializing_if = "SourceFilter::is_default")]
@@ -140,6 +142,7 @@ impl Source {
     pub fn new_path(path: StrictPath) -> Self {
         Self::Path {
             path,
+            recursive: false,
             order: SourceOrder::default(),
             filter: SourceFilter::default(),
         }
@@ -155,8 +158,24 @@ impl Source {
 
     pub fn key(&self) -> SourceKey {
         match self {
-            Self::Path { path, .. } => SourceKey::Path(path.clone()),
+            Self::Path { path, recursive, .. } => SourceKey::Path {
+                path: path.clone(),
+                recursive: *recursive,
+            },
             Self::Glob { pattern, .. } => SourceKey::Glob(pattern.clone()),
+        }
+    }
+
+    pub fn recursive(&self) -> bool {
+        match self {
+            Self::Path { recursive, .. } => *recursive,
+            Self::Glob { .. } => false,
+        }
+    }
+
+    pub fn set_recursive(&mut self, value: bool) {
+        if let Self::Path { recursive, .. } = self {
+            *recursive = value;
         }
     }
 
@@ -204,6 +223,7 @@ impl Source {
             SourceKind::Path => {
                 *self = Self::Path {
                     path: StrictPath::new(raw),
+                    recursive: false,
                     order,
                     filter,
                 };
@@ -252,8 +272,14 @@ impl Source {
 
     pub fn fill_placeholders(&self, playlist: &StrictPath) -> Self {
         match self {
-            Self::Path { path, order, filter } => Self::Path {
+            Self::Path {
+                path,
+                recursive,
+                order,
+                filter,
+            } => Self::Path {
                 path: fill_placeholders_in_path(path, Some(playlist)),
+                recursive: *recursive,
                 order: *order,
                 filter: *filter,
             },
@@ -277,6 +303,7 @@ impl Default for Source {
     fn default() -> Self {
         Self::Path {
             path: Default::default(),
+            recursive: false,
             order: SourceOrder::default(),
             filter: SourceFilter::default(),
         }
@@ -680,7 +707,7 @@ impl Collection {
                 let original_source = original_source.unwrap_or(source);
 
                 match filled {
-                    Source::Path { path, .. } => {
+                    Source::Path { path, recursive, .. } => {
                         if path.is_file() {
                             log::debug!("Source is file: {path:?}");
                             vec![Scan::Identify {
@@ -689,8 +716,8 @@ impl Collection {
                                 context,
                             }]
                         } else if path.is_dir() {
-                            log::debug!("Source is directory: {path:?}");
-                            let mut files = match path.read_dir_files() {
+                            log::debug!("Source is directory (recursive={recursive}): {path:?}");
+                            let mut files = match path.read_dir_files(recursive) {
                                 Ok(files) => files,
                                 Err(error) => {
                                     log::error!("Failed to read directory: {path:?} | {error:?}");
@@ -736,8 +763,10 @@ impl Collection {
                             match path.interpreted() {
                                 Ok(target) => {
                                     log::debug!("Found target from symlink: {target:?} <- {path:?}");
+                                    let mut target_source = Source::new_path(target);
+                                    target_source.set_recursive(recursive);
                                     vec![Scan::Source {
-                                        source: Source::new_path(target),
+                                        source: target_source,
                                         original_source: Some(original_source),
                                         playlist,
                                         context,
@@ -1584,5 +1613,62 @@ mod tests {
         assert!(collection.is_outdated(&img, &none_sources));
         assert!(collection.is_outdated(&aud, &none_sources));
         assert!(collection.is_outdated(&vid, &none_sources));
+    }
+
+    #[test]
+    fn recursive_path_source_scans_subfolders_and_uses_distinct_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().join("top.svg");
+        let nested_dir = dir.path().join("sub").join("deep");
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        let nested = nested_dir.join("nested.svg");
+
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        std::fs::write(&top, svg).unwrap();
+        std::fs::write(&nested, svg).unwrap();
+
+        let scan_all = |source: &Source| -> Vec<StrictPath> {
+            let mut pending = vec![Scan::Source {
+                source: source.clone(),
+                original_source: None,
+                playlist: None,
+                context: RefreshContext::Manual,
+            }];
+            let mut found = Vec::new();
+            while let Some(scan) = pending.pop() {
+                for next in Collection::find(scan) {
+                    match next {
+                        Scan::Found { media, .. } => found.push(media.path().clone()),
+                        other => pending.push(other),
+                    }
+                }
+            }
+            found.sort();
+            found
+        };
+
+        let non_recursive = Source::new_path(StrictPath::from(dir.path()));
+        let mut recursive = Source::new_path(StrictPath::from(dir.path()));
+        recursive.set_recursive(true);
+
+        assert_ne!(non_recursive.key(), recursive.key());
+
+        let non_recursive_found = scan_all(&non_recursive);
+        assert_eq!(1, non_recursive_found.len());
+        assert_eq!(StrictPath::from(top.as_path()).normalized(), non_recursive_found[0]);
+
+        let recursive_found = scan_all(&recursive);
+        assert_eq!(2, recursive_found.len());
+        assert!(recursive_found.contains(&StrictPath::from(top.as_path()).normalized()));
+        assert!(recursive_found.contains(&StrictPath::from(nested.as_path()).normalized()));
+
+        // fill_placeholders preserves recursive flag.
+        let mut placeholder_source = Source::new_path(StrictPath::new(format!("{}/foo", placeholder::PLAYLIST)));
+        placeholder_source.set_recursive(true);
+        assert!(
+            placeholder_source
+                .fill_placeholders(&StrictPath::new("/tmp"))
+                .recursive()
+        );
     }
 }

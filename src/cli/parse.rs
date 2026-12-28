@@ -104,6 +104,10 @@ pub struct Cli {
     #[clap(long, value_enum, value_delimiter = ',', value_name = "TYPE")]
     pub media: Vec<MediaType>,
 
+    /// Include subfolders for any path sources specified.
+    #[clap(long)]
+    pub recursive: bool,
+
     #[clap(subcommand)]
     pub sub: Option<Subcommand>,
 }
@@ -152,9 +156,16 @@ mod tests {
                 glob: vec![],
                 order: SourceOrder::Random,
                 media: vec![],
+                recursive: false,
                 sub: None,
             },
         );
+    }
+
+    #[test]
+    fn parses_recursive_flag() {
+        let cli = Cli::parse_from(["madamiru", "--recursive"]);
+        assert!(cli.recursive);
     }
 
     #[test]

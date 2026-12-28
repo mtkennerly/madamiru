@@ -48,6 +48,7 @@ action-confirm-when-discarding-unsaved-playlist = Confirm when discarding unsave
 action-crop = Crop
 action-desynchronize = Desynchronize
 action-exit-app = Exit application
+action-include-subfolders = Include subfolders
 action-jump-position = Jump to random position
 action-mute = Mute
 action-open-file = Open file

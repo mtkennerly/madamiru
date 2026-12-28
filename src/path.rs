@@ -616,18 +616,49 @@ impl StrictPath {
         self.as_std_path_buf()?.read_dir()
     }
 
-    pub fn read_dir_files(&self) -> std::io::Result<Vec<StrictPath>> {
+    pub fn read_dir_files(&self, recursive: bool) -> std::io::Result<Vec<StrictPath>> {
+        let root = self.as_std_path_buf()?;
         let mut files = Vec::new();
-        for entry in self.read_dir()?.flatten() {
-            let is_file = match entry.file_type() {
-                Ok(ft) if ft.is_file() => true,
-                Ok(ft) if ft.is_dir() => false,
-                _ => entry.path().is_file(),
+        let mut dirs = vec![root.clone()];
+        let mut visited = std::collections::HashSet::new();
+
+        if recursive {
+            visited.insert(std::fs::canonicalize(&root).unwrap_or(root));
+        }
+
+        let mut is_root = true;
+        while let Some(dir) = dirs.pop() {
+            let entries = match dir.read_dir() {
+                Ok(entries) => {
+                    is_root = false;
+                    entries
+                }
+                Err(error) if is_root => return Err(error),
+                Err(error) => {
+                    log::debug!("Failed to read subdirectory: {dir:?} | {error:?}");
+                    continue;
+                }
             };
-            if is_file {
-                files.push(StrictPath::from(entry.path()));
+
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let (is_file, is_dir) = match entry.file_type() {
+                    Ok(ft) if ft.is_file() => (true, false),
+                    Ok(ft) if ft.is_dir() => (false, true),
+                    _ => (path.is_file(), path.is_dir()),
+                };
+
+                if is_file {
+                    files.push(StrictPath::from(path));
+                } else if recursive && is_dir {
+                    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                    if visited.insert(canonical) {
+                        dirs.push(path);
+                    }
+                }
             }
         }
+
         Ok(files)
     }
 

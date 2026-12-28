@@ -2,6 +2,9 @@
 
 * Added:
   * You can now disable audio, video, and/or images per source in a playlist.
+    On the CLI, you can pass `--media audio` to enable only that media type.
+  * You can now enable subfolder recursion for plain path sources.
+    On the CLI, you can pass `--recursive` to enable this.
   * Number inputs now have plus/minus buttons and support up/down arrow keys, in addition to editing directly as text.
   * You can now set the theme to `System` to match the computer's light/dark mode.
 * Changed:

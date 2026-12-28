@@ -440,6 +440,10 @@ pub mod action {
         translate("action-exit-app")
     }
 
+    pub fn include_subfolders() -> String {
+        translate("action-include-subfolders")
+    }
+
     pub fn jump_position() -> String {
         translate("action-jump-position")
     }

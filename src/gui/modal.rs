@@ -119,6 +119,10 @@ pub enum Event {
         index: usize,
         kind: media::SourceKind,
     },
+    EditedSourceRecursive {
+        index: usize,
+        recursive: bool,
+    },
     EditedSourceOrder {
         index: usize,
         order: media::SourceOrder,
@@ -793,28 +797,42 @@ impl Modal {
                             }
                         }));
 
-                        let options_panel = Container::new(
-                            aligned_rows(vec![
-                                (
-                                    text(lang::field(&lang::thing::order())).into(),
-                                    Some(
-                                        pick_list(media::SourceOrder::ALL, Some(source.order()), move |order| {
-                                            Message::Modal {
-                                                event: Event::EditedSourceOrder { index, order },
-                                            }
-                                        })
-                                        .into(),
+                        let mut options_col =
+                            Column::new()
+                                .spacing(10)
+                                .padding(10)
+                                .width(Length::Fill)
+                                .push(aligned_rows(vec![
+                                    (
+                                        text(lang::field(&lang::thing::order())).into(),
+                                        Some(
+                                            pick_list(media::SourceOrder::ALL, Some(source.order()), move |order| {
+                                                Message::Modal {
+                                                    event: Event::EditedSourceOrder { index, order },
+                                                }
+                                            })
+                                            .into(),
+                                        ),
                                     ),
-                                ),
-                                (
-                                    text(lang::field(&lang::thing::media())).into(),
-                                    Some(media_checks.wrap().vertical_spacing(8).into()),
-                                ),
-                            ])
-                            .padding(10),
-                        )
-                        .width(Length::Fill)
-                        .class(style::Container::Control);
+                                    (
+                                        text(lang::field(&lang::thing::media())).into(),
+                                        Some(media_checks.wrap().vertical_spacing(8).into()),
+                                    ),
+                                ]));
+
+                        if let media::Source::Path { recursive, .. } = source {
+                            options_col = options_col.push(checkbox(
+                                lang::action::include_subfolders(),
+                                *recursive,
+                                move |recursive| Message::Modal {
+                                    event: Event::EditedSourceRecursive { index, recursive },
+                                },
+                            ));
+                        }
+
+                        let options_panel = Container::new(options_col)
+                            .width(Length::Fill)
+                            .class(style::Container::Control);
 
                         col = col.push(Column::new().spacing(6).push(row).push(options_panel));
                     } else {
@@ -1175,6 +1193,12 @@ impl Modal {
                     }
                     None
                 }
+                Event::EditedSourceRecursive { index, recursive } => {
+                    if let Some(source) = settings.sources.get_mut(index) {
+                        source.set_recursive(recursive);
+                    }
+                    None
+                }
                 Event::EditedSourceOrder { index, order } => {
                     if let Some(source) = settings.sources.get_mut(index) {
                         source.set_order(order);
@@ -1316,7 +1340,7 @@ impl Modal {
 }
 
 fn source_has_indicator(source: &media::Source, aggregate: Option<grid::AggregateFilterState>) -> bool {
-    if !source.order().is_default() {
+    if !source.order().is_default() || source.recursive() {
         return true;
     }
 
@@ -1358,13 +1382,18 @@ fn source_options_tooltip(source: &media::Source) -> String {
         media_types.join(", ")
     };
 
-    format!(
+    let mut summary = format!(
         "{} {}\n{} {}",
         lang::field(&lang::thing::order()),
         source.order().to_string(),
         lang::field(&lang::thing::media()),
         media_summary,
-    )
+    );
+    if source.recursive() {
+        summary.push('\n');
+        summary.push_str(&lang::action::include_subfolders());
+    }
+    summary
 }
 
 fn settings_section<'a>(title: String, content: Container<'a>) -> Column<'a> {
@@ -1450,6 +1479,10 @@ mod tests {
         let _ = modal.update(Event::EditedSourceOrder {
             index: 5,
             order: media::SourceOrder::Sequential,
+        });
+        let _ = modal.update(Event::EditedSourceRecursive {
+            index: 5,
+            recursive: true,
         });
         let _ = modal.update(Event::EditedSourceFilter {
             index: 5,
@@ -1574,10 +1607,14 @@ mod tests {
         .aggregate_source_filter_state();
         assert!(!source_has_indicator(&no_image, Some(unanimous)));
 
-        // Non-default order still shows indicator even when filters are unanimous.
+        // Non-default order or recursive still shows indicator even when filters are unanimous.
         let mut seq_no_image = no_image.clone();
         seq_no_image.set_order(media::SourceOrder::Sequential);
         assert!(source_has_indicator(&seq_no_image, Some(unanimous)));
+
+        let mut rec_no_image = no_image.clone();
+        rec_no_image.set_recursive(true);
+        assert!(source_has_indicator(&rec_no_image, Some(unanimous)));
 
         // Multiple sources with mixed filter: only the restricted source gets a dot.
         let mixed = grid::Settings {

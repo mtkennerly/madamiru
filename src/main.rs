@@ -288,6 +288,7 @@ fn main() {
             for source in &mut sources {
                 source.set_order(args.order);
                 source.set_filter(filter);
+                source.set_recursive(args.recursive);
             }
 
             match load_config_gui() {
