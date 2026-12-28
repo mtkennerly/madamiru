@@ -1,4 +1,7 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeSet, HashMap, HashSet},
+};
 
 use itertools::Itertools;
 use rand::seq::SliceRandom;
@@ -730,7 +733,7 @@ impl Collection {
                                     MAX_INLINE_IDENTIFY
                                 }
                                 SourceOrder::Sequential => {
-                                    files.sort();
+                                    files.sort_by(natural_cmp_path);
                                     usize::MAX
                                 }
                             };
@@ -788,7 +791,9 @@ impl Collection {
                             SourceOrder::Random => {
                                 matches.shuffle(&mut rand::rng());
                             }
-                            SourceOrder::Sequential => {}
+                            SourceOrder::Sequential => {
+                                matches.sort_by(natural_cmp_path);
+                            }
                         }
                         matches
                             .into_iter()
@@ -836,7 +841,7 @@ impl Collection {
         };
         let filter = source.filter();
         let mut items: Vec<_> = media.iter().filter(|m| filter.allows(m)).collect();
-        items.sort_by_key(|m| m.path());
+        items.sort_by(|x, y| natural_cmp_path(x.path(), y.path()));
         items
     }
 
@@ -930,6 +935,92 @@ impl Collection {
             .flatten()
             .unique()
             .collect()
+    }
+}
+
+/// Case-insensitive natural comparison for paths, comparing path components
+/// individually so `"dir/a"` sorts before `"dir-2/a"`, and digit runs by numeric
+/// value without fixed-width integer overflow.
+fn natural_cmp_path(x: &StrictPath, y: &StrictPath) -> Ordering {
+    let mut xs = x.raw_ref().split(['/', '\\']);
+    let mut ys = y.raw_ref().split(['/', '\\']);
+
+    loop {
+        match (xs.next(), ys.next()) {
+            (Some(x), Some(y)) => {
+                let ord = NaturalTokens::new(x).cmp(NaturalTokens::new(y));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
+            (None, None) => return x.cmp(y),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NaturalToken<'a> {
+    Char(char),
+    Number(&'a str),
+}
+
+impl Ord for NaturalToken<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (*self, *other) {
+            (Self::Number(x), Self::Number(y)) => x.len().cmp(&y.len()).then_with(|| x.cmp(y)),
+            (Self::Char(x), Self::Char(y)) => x.cmp(&y),
+            (Self::Number(_), Self::Char(y)) => '0'.cmp(&y),
+            (Self::Char(x), Self::Number(_)) => x.cmp(&'0'),
+        }
+    }
+}
+
+impl PartialOrd for NaturalToken<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+struct NaturalTokens<'a> {
+    rest: &'a str,
+    pending_lower: Option<std::char::ToLowercase>,
+}
+
+impl<'a> NaturalTokens<'a> {
+    fn new(s: &'a str) -> Self {
+        Self {
+            rest: s,
+            pending_lower: None,
+        }
+    }
+}
+
+impl<'a> Iterator for NaturalTokens<'a> {
+    type Item = NaturalToken<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(lower) = &mut self.pending_lower {
+            if let Some(ch) = lower.next() {
+                return Some(NaturalToken::Char(ch));
+            }
+            self.pending_lower = None;
+        }
+
+        let first = self.rest.chars().next()?;
+        if first.is_ascii_digit() {
+            let end = self.rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(self.rest.len());
+            let (digits, remaining) = self.rest.split_at(end);
+            self.rest = remaining;
+            Some(NaturalToken::Number(digits.trim_start_matches('0')))
+        } else {
+            self.rest = &self.rest[first.len_utf8()..];
+            let mut lower = first.to_lowercase();
+            let ch = lower.next()?;
+            self.pending_lower = Some(lower);
+            Some(NaturalToken::Char(ch))
+        }
     }
 }
 
@@ -1669,6 +1760,41 @@ mod tests {
             placeholder_source
                 .fill_placeholders(&StrictPath::new("/tmp"))
                 .recursive()
+        );
+    }
+
+    #[test]
+    fn sequential_order_uses_case_insensitive_natural_sorting() {
+        let mut paths = vec![
+            StrictPath::new("/show/Season 10/ep1.png"),
+            StrictPath::new("/show/Season 2/ep10.png"),
+            StrictPath::new("/show/Season 2/ep2.png"),
+            StrictPath::new("/show/Season 2/ep02.png"),
+            StrictPath::new("/show/season 2/ep1.png"),
+            StrictPath::new("/show-2/ep1.png"),
+            StrictPath::new("/show/a_999999999999999999999999999999.png"),
+            StrictPath::new("/show/a_1000000000000000000000000000000.png"),
+            StrictPath::new("/show/B.png"),
+            StrictPath::new("/show/a.png"),
+        ];
+
+        paths.sort_by(natural_cmp_path);
+
+        let raw: Vec<_> = paths.iter().map(StrictPath::raw_ref).collect();
+        assert_eq!(
+            vec![
+                "/show/a.png",
+                "/show/a_999999999999999999999999999999.png",
+                "/show/a_1000000000000000000000000000000.png",
+                "/show/B.png",
+                "/show/season 2/ep1.png",
+                "/show/Season 2/ep02.png",
+                "/show/Season 2/ep2.png",
+                "/show/Season 2/ep10.png",
+                "/show/Season 10/ep1.png",
+                "/show-2/ep1.png",
+            ],
+            raw
         );
     }
 }
