@@ -132,8 +132,8 @@ impl StrictPath {
         }
     }
 
-    pub fn cwd() -> Self {
-        Self::from(std::env::current_dir().unwrap())
+    pub fn cwd() -> std::io::Result<Self> {
+        Ok(Self::from(std::env::current_dir()?))
     }
 
     pub fn reset(&mut self, raw: String) {
@@ -309,11 +309,13 @@ impl StrictPath {
                 drive: Some(Drive::Windows(id)),
                 parts,
             } => Ok(format!("{}\\{}", id, parts.join("\\"))),
-            Analysis { drive: None, parts } => Ok(format!(
-                "{}\\{}",
-                self.basis.clone().unwrap_or_else(|| Self::cwd().raw()),
-                parts.join("\\")
-            )),
+            Analysis { drive: None, parts } => {
+                let basis = match &self.basis {
+                    Some(basis) => basis.clone(),
+                    None => Self::cwd().map_err(|_| StrictPathError::Unmappable)?.raw(),
+                };
+                Ok(format!("{}\\{}", basis, parts.join("\\")))
+            }
         }
     }
 
@@ -331,11 +333,13 @@ impl StrictPath {
                 drive: Some(Drive::Windows(_)),
                 ..
             } => Err(StrictPathError::Unsupported),
-            Analysis { drive: None, parts } => Ok(format!(
-                "{}/{}",
-                self.basis.clone().unwrap_or_else(|| Self::cwd().raw()),
-                parts.join("/")
-            )),
+            Analysis { drive: None, parts } => {
+                let basis = match &self.basis {
+                    Some(basis) => basis.clone(),
+                    None => Self::cwd().map_err(|_| StrictPathError::Unmappable)?.raw(),
+                };
+                Ok(format!("{}/{}", basis, parts.join("/")))
+            }
         }
     }
 

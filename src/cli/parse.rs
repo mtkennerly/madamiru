@@ -5,7 +5,7 @@ use crate::{media::SourceOrder, prelude::StrictPath};
 use clap::ValueEnum;
 
 fn parse_strict_path(path: &str) -> Result<StrictPath, std::io::Error> {
-    let cwd = StrictPath::cwd();
+    let cwd = StrictPath::cwd()?;
     Ok(StrictPath::relative(path.to_owned(), Some(cwd.raw())))
 }
 

@@ -14,8 +14,11 @@ mod placeholder {
 pub fn fill_placeholders_in_path(path: &StrictPath, playlist: Option<&StrictPath>) -> StrictPath {
     let playlist = playlist
         .and_then(|x| x.parent_if_file().ok())
-        .unwrap_or_else(StrictPath::cwd);
-    path.replace_raw_prefix(placeholder::PLAYLIST, playlist.raw_ref())
+        .or_else(|| StrictPath::cwd().ok());
+    match playlist {
+        Some(playlist) => path.replace_raw_prefix(placeholder::PLAYLIST, playlist.raw_ref()),
+        None => path.clone(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -603,9 +606,12 @@ impl Collection {
                 let basis = playlist
                     .as_ref()
                     .and_then(|x| x.parent_if_file().ok())
-                    .unwrap_or_else(StrictPath::cwd);
+                    .or_else(|| StrictPath::cwd().ok());
 
-                let filled = source.fill_placeholders(&basis);
+                let filled = match &basis {
+                    Some(basis) => source.fill_placeholders(basis),
+                    None => source.clone(),
+                };
                 let original_source = original_source.unwrap_or(source);
 
                 match filled {

@@ -930,8 +930,14 @@ impl Modal {
                 settings, histories, ..
             } => match subject {
                 UndoSubject::Source { index } => {
-                    settings.sources[index].reset(histories.sources[index].apply(shortcut));
-                    true
+                    if let (Some(history), Some(source)) =
+                        (histories.sources.get_mut(index), settings.sources.get_mut(index))
+                    {
+                        source.reset(history.apply(shortcut));
+                        true
+                    } else {
+                        false
+                    }
                 }
             },
         }
@@ -962,27 +968,43 @@ impl Modal {
                             return Some(Update::Task(scroll_down()));
                         }
                         EditAction::Change(index, value) => {
-                            histories.sources[index].push(&value);
-                            settings.sources[index].reset(value);
+                            if let (Some(history), Some(source)) =
+                                (histories.sources.get_mut(index), settings.sources.get_mut(index))
+                            {
+                                history.push(&value);
+                                source.reset(value);
+                            }
                         }
                         EditAction::Remove(index) => {
-                            histories.sources.remove(index);
-                            settings.sources.remove(index);
+                            if index < histories.sources.len() && index < settings.sources.len() {
+                                histories.sources.remove(index);
+                                settings.sources.remove(index);
+                            }
                         }
                         EditAction::Move(index, direction) => {
                             let offset = direction.shift(index);
-                            histories.sources.swap(index, offset);
-                            settings.sources.swap(index, offset);
+                            if index < histories.sources.len()
+                                && offset < histories.sources.len()
+                                && index < settings.sources.len()
+                                && offset < settings.sources.len()
+                            {
+                                histories.sources.swap(index, offset);
+                                settings.sources.swap(index, offset);
+                            }
                         }
                     }
                     None
                 }
                 Event::EditedSourceKind { index, kind } => {
-                    settings.sources[index].set_kind(kind);
+                    if let Some(source) = settings.sources.get_mut(index) {
+                        source.set_kind(kind);
+                    }
                     None
                 }
                 Event::EditedSourceOrder { index, order } => {
-                    settings.sources[index].set_order(order);
+                    if let Some(source) = settings.sources.get_mut(index) {
+                        source.set_order(order);
+                    }
                     None
                 }
                 Event::SelectedGridTab { tab: new_tab } => {
@@ -1115,4 +1137,40 @@ impl GridTab {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GridHistories {
     pub sources: Vec<TextHistory>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_source_edit_indices_do_not_panic() {
+        let mut settings = grid::Settings::default();
+        settings.sources.push(media::Source::new_path(StrictPath::new("/keep")));
+        let mut modal = Modal::new_grid_settings(iced::widget::pane_grid::State::new(()).1, settings);
+
+        let _ = modal.update(Event::EditedSource {
+            action: EditAction::Change(5, "/picked".to_string()),
+        });
+        let _ = modal.update(Event::EditedSource {
+            action: EditAction::Remove(5),
+        });
+        let _ = modal.update(Event::EditedSourceKind {
+            index: 5,
+            kind: media::SourceKind::Glob,
+        });
+        let _ = modal.update(Event::EditedSourceOrder {
+            index: 5,
+            order: media::SourceOrder::Sequential,
+        });
+        assert!(!modal.apply_shortcut(UndoSubject::Source { index: 5 }, Shortcut::Undo));
+
+        match modal {
+            Modal::GridSettings { settings, .. } => {
+                assert_eq!(1, settings.sources.len());
+                assert_eq!("/keep", settings.sources[0].raw());
+            }
+            _ => panic!("expected GridSettings modal"),
+        }
+    }
 }
