@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use crate::{media::SourceOrder, prelude::StrictPath};
+use crate::{
+    media::{SourceFilter, SourceOrder},
+    prelude::StrictPath,
+};
 
 use clap::ValueEnum;
 
@@ -31,6 +34,15 @@ pub enum CompletionShell {
     PowerShell,
     #[clap(about = "Completions for Elvish")]
     Elvish,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+pub enum MediaType {
+    #[cfg(feature = "audio")]
+    Audio,
+    #[cfg(feature = "video")]
+    Video,
+    Image,
 }
 
 /// Serialization format
@@ -87,8 +99,37 @@ pub struct Cli {
     #[clap(long, value_enum, value_name = "ORDER", default_value_t)]
     pub order: SourceOrder,
 
+    /// Media types to include for any sources specified.
+    /// Defaults to all supported types. Can be repeated or comma-separated.
+    #[clap(long, value_enum, value_delimiter = ',', value_name = "TYPE")]
+    pub media: Vec<MediaType>,
+
     #[clap(subcommand)]
     pub sub: Option<Subcommand>,
+}
+
+impl Cli {
+    pub fn source_filter(&self) -> SourceFilter {
+        if self.media.is_empty() {
+            return SourceFilter::default();
+        }
+
+        let mut filter = SourceFilter {
+            audio: false,
+            video: false,
+            image: false,
+        };
+        for kind in &self.media {
+            match kind {
+                #[cfg(feature = "audio")]
+                MediaType::Audio => filter.audio = true,
+                #[cfg(feature = "video")]
+                MediaType::Video => filter.video = true,
+                MediaType::Image => filter.image = true,
+            }
+        }
+        filter
+    }
 }
 
 #[cfg(test)]
@@ -110,8 +151,50 @@ mod tests {
                 sources: vec![],
                 glob: vec![],
                 order: SourceOrder::Random,
+                media: vec![],
                 sub: None,
             },
         );
+    }
+
+    #[test]
+    fn parses_media_filter_comma_separated_and_repeated() {
+        let default_cli = Cli::parse_from(["madamiru"]);
+        assert_eq!(SourceFilter::default(), default_cli.source_filter());
+
+        let image_only = Cli::parse_from(["madamiru", "--media", "image"]);
+        assert_eq!(
+            SourceFilter {
+                audio: false,
+                video: false,
+                image: true,
+            },
+            image_only.source_filter()
+        );
+
+        #[cfg(all(feature = "audio", feature = "video"))]
+        {
+            let comma = Cli::parse_from(["madamiru", "--media", "video,audio"]);
+            assert_eq!(vec![MediaType::Video, MediaType::Audio], comma.media);
+            assert_eq!(
+                SourceFilter {
+                    audio: true,
+                    video: true,
+                    image: false,
+                },
+                comma.source_filter()
+            );
+
+            let repeated = Cli::parse_from(["madamiru", "--media", "video", "--media", "image"]);
+            assert_eq!(vec![MediaType::Video, MediaType::Image], repeated.media);
+            assert_eq!(
+                SourceFilter {
+                    audio: false,
+                    video: true,
+                    image: true,
+                },
+                repeated.source_filter()
+            );
+        }
     }
 }

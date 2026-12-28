@@ -42,6 +42,7 @@ pub struct Theme {
     text_button: Color,
     text_selection: Color,
     positive: Color,
+    accent: Color,
     negative: Color,
     disabled: Color,
 }
@@ -59,6 +60,7 @@ impl Theme {
             text_button: Color::WHITE,
             text_selection: Color::from_rgb(0.8, 0.8, 1.0),
             positive: rgb8!(28, 107, 223),
+            accent: rgb8!(28, 107, 223),
             negative: rgb8!(255, 0, 0),
             disabled: rgb8!(169, 169, 169),
         };
@@ -80,6 +82,7 @@ impl Theme {
                     modal_background: dark_field.alpha(0.5),
                     field: dark_field,
                     text: Color::WHITE,
+                    accent: rgb8!(92, 158, 255),
                     ..light
                 }
             }
@@ -190,6 +193,10 @@ pub enum Button {
     Negative,
     Bare,
     Icon,
+    IconToggle {
+        open: bool,
+        active: bool,
+    },
 }
 impl button::Catalog for Theme {
     type Class<'a> = Button;
@@ -203,15 +210,20 @@ impl button::Catalog for Theme {
             background: match class {
                 Button::Primary => Some(self.positive.into()),
                 Button::Negative => Some(self.negative.into()),
-                Button::Bare | Button::Icon => None,
+                Button::Bare | Button::Icon | Button::IconToggle { open: false, .. } => None,
+                Button::IconToggle { open: true, .. } => Some(self.field.alpha(0.6).into()),
             },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: 10.0.into(),
+                radius: match class {
+                    Button::IconToggle { .. } => 5.0.into(),
+                    _ => 10.0.into(),
+                },
             },
             text_color: match class {
-                Button::Bare | Button::Icon => self.text,
+                Button::IconToggle { active: true, .. } => self.accent,
+                Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text,
                 _ => self.text_button,
             },
             shadow: Shadow {
@@ -227,11 +239,15 @@ impl button::Catalog for Theme {
                 background: match class {
                     Button::Primary => Some(self.positive.alpha(0.8).into()),
                     Button::Negative => Some(self.negative.alpha(0.8).into()),
-                    Button::Bare | Button::Icon => Some(self.text.alpha(0.2).into()),
+                    Button::Bare | Button::Icon | Button::IconToggle { open: false, .. } => {
+                        Some(self.text.alpha(0.2).into())
+                    }
+                    Button::IconToggle { open: true, .. } => Some(self.field.into()),
                 },
                 border: active.border,
                 text_color: match class {
-                    Button::Bare | Button::Icon => self.text.alpha(0.9),
+                    Button::IconToggle { active: true, .. } => self.accent.alpha(0.9),
+                    Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text.alpha(0.9),
                     _ => self.text_button.alpha(0.9),
                 },
                 shadow: Shadow {

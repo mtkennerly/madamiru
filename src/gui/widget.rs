@@ -2,7 +2,9 @@ use std::ops::RangeInclusive;
 
 use iced::{Alignment, widget as w};
 
-use crate::gui::{button, common::Message, icon::Icon, number_input::NumberField, style::Theme};
+use crate::gui::{
+    button, common::Message, font, grid::FilterState, icon::Icon, number_input::NumberField, style::Theme,
+};
 
 pub type Renderer = iced::Renderer;
 
@@ -37,6 +39,30 @@ pub fn checkbox<'a>(
         .on_toggle(f)
         .size(20)
         .text_shaping(w::text::Shaping::Advanced)
+}
+
+pub fn tri_checkbox<'a>(
+    label: impl w::text::IntoFragment<'a>,
+    state: FilterState,
+    f: impl Fn(bool) -> Message + 'a,
+) -> Checkbox<'a> {
+    let next_value = state != FilterState::All;
+    let cb = Checkbox::new(state != FilterState::None)
+        .label(label)
+        .on_toggle(move |_| f(next_value))
+        .size(20)
+        .text_shaping(w::text::Shaping::Advanced);
+
+    match state {
+        FilterState::Some => cb.icon(w::checkbox::Icon {
+            font: font::ICONS,
+            code_point: Icon::Remove.as_char(),
+            size: Some(16.into()),
+            line_height: w::text::LineHeight::Relative(1.0),
+            shaping: w::text::Shaping::Basic,
+        }),
+        FilterState::None | FilterState::All => cb,
+    }
 }
 
 pub fn pick_list<'a, T, L, V>(

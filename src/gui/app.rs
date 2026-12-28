@@ -1202,7 +1202,7 @@ impl App {
                             settings, histories, ..
                         }) => {
                             histories.sources.push(TextHistory::path(&path));
-                            settings.sources.push(media::Source::new_path(path));
+                            settings.push_source(media::Source::new_path(path));
                             Task::batch([
                                 iced::window::oldest().and_then(iced::window::gain_focus),
                                 modal::scroll_down(),

@@ -18,7 +18,7 @@ use crate::{
         style,
         widget::{
             AlignedRows, Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, number_input, pick_list,
-            text,
+            text, tri_checkbox,
         },
     },
     lang::{self, Language},
@@ -112,16 +112,50 @@ impl VisualizerEffectChoice {
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    EditedSource { action: EditAction },
-    EditedSourceKind { index: usize, kind: media::SourceKind },
-    EditedSourceOrder { index: usize, order: media::SourceOrder },
-    SelectedGridTab { tab: GridTab },
-    EditedGridContentFit { content_fit: playlist::ContentFit },
-    EditedGridOrientation { orientation: playlist::Orientation },
-    EditedGridOrientationLimitKind { fixed: bool },
-    EditedGridOrientationLimit { limit: NonZeroUsize },
-    EditedGridVisualizerMode { mode: Option<VisualizerMode> },
-    EditedGridVisualizerTheme { theme: Option<Theme> },
+    EditedSource {
+        action: EditAction,
+    },
+    EditedSourceKind {
+        index: usize,
+        kind: media::SourceKind,
+    },
+    EditedSourceOrder {
+        index: usize,
+        order: media::SourceOrder,
+    },
+    EditedSourceFilter {
+        index: usize,
+        filter: media::SourceFilter,
+    },
+    EditedAllSourceFilters {
+        audio: Option<bool>,
+        video: Option<bool>,
+        image: Option<bool>,
+    },
+    ToggleSourceOptions {
+        index: usize,
+    },
+    SelectedGridTab {
+        tab: GridTab,
+    },
+    EditedGridContentFit {
+        content_fit: playlist::ContentFit,
+    },
+    EditedGridOrientation {
+        orientation: playlist::Orientation,
+    },
+    EditedGridOrientationLimitKind {
+        fixed: bool,
+    },
+    EditedGridOrientationLimit {
+        limit: NonZeroUsize,
+    },
+    EditedGridVisualizerMode {
+        mode: Option<VisualizerMode>,
+    },
+    EditedGridVisualizerTheme {
+        theme: Option<Theme>,
+    },
     Save,
     PlayMedia(Media),
 }
@@ -153,6 +187,7 @@ pub enum Modal {
         settings: grid::Settings,
         fixed_orientation_limit: NonZeroUsize,
         histories: GridHistories,
+        expanded_source: Option<usize>,
     },
     GridMedia {
         grid_id: grid::Id,
@@ -199,6 +234,7 @@ impl Modal {
             settings,
             fixed_orientation_limit,
             histories,
+            expanded_source: None,
         }
     }
 
@@ -589,94 +625,201 @@ impl Modal {
                 tab: GridTab::Sources,
                 settings,
                 histories,
+                expanded_source,
                 ..
             } => {
+                let aggregate = (settings.sources.len() > 1).then(|| settings.aggregate_source_filter_state());
+                if let Some(aggregate) = aggregate {
+                    let mut bulk_checks = Row::new().spacing(15).align_y(alignment::Vertical::Center);
+                    #[cfg(feature = "audio")]
+                    {
+                        bulk_checks = bulk_checks.push(tri_checkbox(lang::thing::audio(), aggregate.audio, |audio| {
+                            Message::Modal {
+                                event: Event::EditedAllSourceFilters {
+                                    audio: Some(audio),
+                                    video: None,
+                                    image: None,
+                                },
+                            }
+                        }));
+                    }
+                    #[cfg(feature = "video")]
+                    {
+                        bulk_checks = bulk_checks.push(tri_checkbox(lang::thing::video(), aggregate.video, |video| {
+                            Message::Modal {
+                                event: Event::EditedAllSourceFilters {
+                                    audio: None,
+                                    video: Some(video),
+                                    image: None,
+                                },
+                            }
+                        }));
+                    }
+                    bulk_checks = bulk_checks.push(tri_checkbox(lang::thing::image(), aggregate.image, |image| {
+                        Message::Modal {
+                            event: Event::EditedAllSourceFilters {
+                                audio: None,
+                                video: None,
+                                image: Some(image),
+                            },
+                        }
+                    }));
+
+                    col = col
+                        .push(aligned_rows(vec![(
+                            text(lang::field(&lang::thing::media())).into(),
+                            Some(bulk_checks.wrap().vertical_spacing(8).into()),
+                        )]))
+                        .push(rule::horizontal(1));
+                }
+
                 for (index, source) in settings.sources.iter().enumerate() {
-                    col = col.push(
-                        Row::new()
-                            .spacing(10)
-                            .align_y(alignment::Vertical::Center)
-                            .push(
-                                Row::new()
-                                    .spacing(4)
-                                    .align_y(alignment::Vertical::Center)
-                                    .push(
-                                        button::move_up(
-                                            |action| Message::Modal {
-                                                event: Event::EditedSource { action },
-                                            },
-                                            index,
-                                        )
-                                        .padding(4),
+                    let is_expanded = *expanded_source == Some(index);
+                    let row = Row::new()
+                        .spacing(10)
+                        .align_y(alignment::Vertical::Center)
+                        .push(
+                            Row::new()
+                                .spacing(4)
+                                .align_y(alignment::Vertical::Center)
+                                .push(
+                                    button::move_up(
+                                        |action| Message::Modal {
+                                            event: Event::EditedSource { action },
+                                        },
+                                        index,
                                     )
-                                    .push(
-                                        button::move_down(
-                                            |action| Message::Modal {
-                                                event: Event::EditedSource { action },
-                                            },
-                                            index,
-                                            settings.sources.len(),
-                                        )
-                                        .padding(4),
+                                    .padding(4),
+                                )
+                                .push(
+                                    button::move_down(
+                                        |action| Message::Modal {
+                                            event: Event::EditedSource { action },
+                                        },
+                                        index,
+                                        settings.sources.len(),
                                     )
-                                    .push(pick_list(media::SourceKind::ALL, Some(source.kind()), move |kind| {
-                                        Message::Modal {
-                                            event: Event::EditedSourceKind { index, kind },
-                                        }
-                                    })),
-                            )
-                            .push(UndoSubject::Source { index }.view(&histories.sources[index].current()))
-                            .push({
-                                let mut actions = Row::new().spacing(4).align_y(alignment::Vertical::Center);
-                                match source {
-                                    media::Source::Path { path, .. } => {
-                                        actions = actions
-                                            .push(
-                                                button::choose_folder(
-                                                    BrowseSubject::Source { index },
-                                                    media::fill_placeholders_in_path(path, playlist),
-                                                    modifiers,
-                                                )
-                                                .padding(4),
-                                            )
-                                            .push(
-                                                button::choose_file(
-                                                    BrowseFileSubject::Source { index },
-                                                    media::fill_placeholders_in_path(path, playlist),
-                                                    modifiers,
-                                                )
-                                                .padding(4),
-                                            );
+                                    .padding(4),
+                                )
+                                .push(pick_list(media::SourceKind::ALL, Some(source.kind()), move |kind| {
+                                    Message::Modal {
+                                        event: Event::EditedSourceKind { index, kind },
                                     }
-                                    media::Source::Glob { .. } => {}
+                                })),
+                        )
+                        .push(UndoSubject::Source { index }.view(&histories.sources[index].current()))
+                        .push({
+                            let mut actions = Row::new().spacing(4).align_y(alignment::Vertical::Center);
+                            match source {
+                                media::Source::Path { path, .. } => {
+                                    actions = actions
+                                        .push(
+                                            button::choose_folder(
+                                                BrowseSubject::Source { index },
+                                                media::fill_placeholders_in_path(path, playlist),
+                                                modifiers,
+                                            )
+                                            .padding(4),
+                                        )
+                                        .push(
+                                            button::choose_file(
+                                                BrowseFileSubject::Source { index },
+                                                media::fill_placeholders_in_path(path, playlist),
+                                                modifiers,
+                                            )
+                                            .padding(4),
+                                        );
                                 }
-                                actions
-                                    .push(
-                                        button::icon(match source.order() {
-                                            media::SourceOrder::Random => Icon::Shuffle,
-                                            media::SourceOrder::Sequential => Icon::FormatListNumbered,
+                                media::Source::Glob { .. } => {}
+                            }
+                            actions
+                                .push(
+                                    button::icon(Icon::Tune)
+                                        .class(style::Button::IconToggle {
+                                            open: is_expanded,
+                                            active: source_has_indicator(source, aggregate),
                                         })
                                         .padding(4)
-                                        .tooltip(source.order().to_string())
+                                        .tooltip(source_options_tooltip(source))
                                         .on_press(Message::Modal {
-                                            event: Event::EditedSourceOrder {
-                                                index,
-                                                order: source.order().next(),
-                                            },
+                                            event: Event::ToggleSourceOptions { index },
                                         }),
-                                    )
-                                    .push(
-                                        button::icon(Icon::Close)
-                                            .padding(4)
-                                            .on_press(Message::Modal {
-                                                event: Event::EditedSource {
-                                                    action: EditAction::Remove(index),
-                                                },
-                                            })
-                                            .enabled(settings.sources.len() > 1),
-                                    )
-                            }),
-                    );
+                                )
+                                .push(
+                                    button::icon(Icon::Close)
+                                        .padding(4)
+                                        .on_press(Message::Modal {
+                                            event: Event::EditedSource {
+                                                action: EditAction::Remove(index),
+                                            },
+                                        })
+                                        .enabled(settings.sources.len() > 1),
+                                )
+                        });
+
+                    if is_expanded {
+                        let filter = source.filter();
+                        let mut media_checks = Row::new().spacing(15).align_y(alignment::Vertical::Center);
+                        #[cfg(feature = "audio")]
+                        {
+                            media_checks =
+                                media_checks.push(checkbox(lang::thing::audio(), filter.audio, move |audio| {
+                                    Message::Modal {
+                                        event: Event::EditedSourceFilter {
+                                            index,
+                                            filter: media::SourceFilter { audio, ..filter },
+                                        },
+                                    }
+                                }));
+                        }
+                        #[cfg(feature = "video")]
+                        {
+                            media_checks =
+                                media_checks.push(checkbox(lang::thing::video(), filter.video, move |video| {
+                                    Message::Modal {
+                                        event: Event::EditedSourceFilter {
+                                            index,
+                                            filter: media::SourceFilter { video, ..filter },
+                                        },
+                                    }
+                                }));
+                        }
+                        media_checks = media_checks.push(checkbox(lang::thing::image(), filter.image, move |image| {
+                            Message::Modal {
+                                event: Event::EditedSourceFilter {
+                                    index,
+                                    filter: media::SourceFilter { image, ..filter },
+                                },
+                            }
+                        }));
+
+                        let options_panel = Container::new(
+                            aligned_rows(vec![
+                                (
+                                    text(lang::field(&lang::thing::order())).into(),
+                                    Some(
+                                        pick_list(media::SourceOrder::ALL, Some(source.order()), move |order| {
+                                            Message::Modal {
+                                                event: Event::EditedSourceOrder { index, order },
+                                            }
+                                        })
+                                        .into(),
+                                    ),
+                                ),
+                                (
+                                    text(lang::field(&lang::thing::media())).into(),
+                                    Some(media_checks.wrap().vertical_spacing(8).into()),
+                                ),
+                            ])
+                            .padding(10),
+                        )
+                        .width(Length::Fill)
+                        .class(style::Container::Control);
+
+                        col = col.push(Column::new().spacing(6).push(row).push(options_panel));
+                    } else {
+                        col = col.push(row);
+                    }
                 }
 
                 col = col.push(button::icon(Icon::Add).padding(4).on_press(Message::Modal {
@@ -970,13 +1113,14 @@ impl Modal {
                 settings,
                 fixed_orientation_limit,
                 histories,
+                expanded_source,
             } => match event {
                 Event::EditedSource { action } => {
                     match action {
                         EditAction::Add => {
                             let value = StrictPath::default();
                             histories.sources.push(TextHistory::path(&value));
-                            settings.sources.push(media::Source::new_path(value));
+                            settings.push_source(media::Source::new_path(value));
                             return Some(Update::Task(scroll_down()));
                         }
                         EditAction::Change(index, value) => {
@@ -991,6 +1135,15 @@ impl Modal {
                             if index < histories.sources.len() && index < settings.sources.len() {
                                 histories.sources.remove(index);
                                 settings.sources.remove(index);
+                                *expanded_source = expanded_source.and_then(|expanded| {
+                                    if expanded == index {
+                                        None
+                                    } else if expanded > index {
+                                        Some(expanded - 1)
+                                    } else {
+                                        Some(expanded)
+                                    }
+                                });
                             }
                         }
                         EditAction::Move(index, direction) => {
@@ -1002,6 +1155,15 @@ impl Modal {
                             {
                                 histories.sources.swap(index, offset);
                                 settings.sources.swap(index, offset);
+                                *expanded_source = expanded_source.map(|expanded| {
+                                    if expanded == index {
+                                        offset
+                                    } else if expanded == offset {
+                                        index
+                                    } else {
+                                        expanded
+                                    }
+                                });
                             }
                         }
                     }
@@ -1019,7 +1181,38 @@ impl Modal {
                     }
                     None
                 }
+                Event::EditedSourceFilter { index, filter } => {
+                    if let Some(source) = settings.sources.get_mut(index) {
+                        source.set_filter(filter);
+                    }
+                    None
+                }
+                Event::EditedAllSourceFilters { audio, video, image } => {
+                    for source in &mut settings.sources {
+                        let mut filter = source.filter();
+                        if let Some(audio) = audio {
+                            filter.audio = audio;
+                        }
+                        if let Some(video) = video {
+                            filter.video = video;
+                        }
+                        if let Some(image) = image {
+                            filter.image = image;
+                        }
+                        source.set_filter(filter);
+                    }
+                    None
+                }
+                Event::ToggleSourceOptions { index } => {
+                    if index >= settings.sources.len() || *expanded_source == Some(index) {
+                        *expanded_source = None;
+                    } else {
+                        *expanded_source = Some(index);
+                    }
+                    None
+                }
                 Event::SelectedGridTab { tab: new_tab } => {
+                    *expanded_source = None;
                     *tab = new_tab;
                     None
                 }
@@ -1122,6 +1315,58 @@ impl Modal {
     }
 }
 
+fn source_has_indicator(source: &media::Source, aggregate: Option<grid::AggregateFilterState>) -> bool {
+    if !source.order().is_default() {
+        return true;
+    }
+
+    let filter = source.filter();
+    let differs = |enabled: bool, group: Option<grid::FilterState>| match group {
+        None | Some(grid::FilterState::Some) => !enabled,
+        Some(grid::FilterState::All | grid::FilterState::None) => false,
+    };
+
+    #[cfg(feature = "audio")]
+    if differs(filter.audio, aggregate.map(|a| a.audio)) {
+        return true;
+    }
+    #[cfg(feature = "video")]
+    if differs(filter.video, aggregate.map(|a| a.video)) {
+        return true;
+    }
+    differs(filter.image, aggregate.map(|a| a.image))
+}
+
+fn source_options_tooltip(source: &media::Source) -> String {
+    let filter = source.filter();
+    let mut media_types = Vec::new();
+    #[cfg(feature = "audio")]
+    if filter.audio {
+        media_types.push(lang::thing::audio());
+    }
+    #[cfg(feature = "video")]
+    if filter.video {
+        media_types.push(lang::thing::video());
+    }
+    if filter.image {
+        media_types.push(lang::thing::image());
+    }
+
+    let media_summary = if media_types.is_empty() {
+        lang::state::off()
+    } else {
+        media_types.join(", ")
+    };
+
+    format!(
+        "{} {}\n{} {}",
+        lang::field(&lang::thing::order()),
+        source.order().to_string(),
+        lang::field(&lang::thing::media()),
+        media_summary,
+    )
+}
+
 fn settings_section<'a>(title: String, content: Container<'a>) -> Column<'a> {
     Column::new()
         .spacing(6)
@@ -1206,15 +1451,142 @@ mod tests {
             index: 5,
             order: media::SourceOrder::Sequential,
         });
+        let _ = modal.update(Event::EditedSourceFilter {
+            index: 5,
+            filter: media::SourceFilter {
+                audio: false,
+                video: false,
+                image: true,
+            },
+        });
+        let _ = modal.update(Event::ToggleSourceOptions { index: 5 });
         assert!(!modal.apply_shortcut(UndoSubject::Source { index: 5 }, Shortcut::Undo));
 
         match modal {
-            Modal::GridSettings { settings, .. } => {
+            Modal::GridSettings {
+                settings,
+                expanded_source,
+                ..
+            } => {
                 assert_eq!(1, settings.sources.len());
                 assert_eq!("/keep", settings.sources[0].raw());
+                assert_eq!(None, expanded_source);
             }
             _ => panic!("expected GridSettings modal"),
         }
+    }
+
+    #[test]
+    fn expanded_source_tracks_moves_removals_and_bulk_filters() {
+        let mut settings = grid::Settings::default();
+        settings.sources.push(media::Source::new_path(StrictPath::new("/a")));
+        settings.sources.push(media::Source::new_path(StrictPath::new("/b")));
+        let mut modal = Modal::new_grid_settings(iced::widget::pane_grid::State::new(()).1, settings);
+
+        let _ = modal.update(Event::ToggleSourceOptions { index: 0 });
+        assert!(matches!(
+            modal,
+            Modal::GridSettings {
+                expanded_source: Some(0),
+                ..
+            }
+        ));
+
+        // Moving the expanded source down keeps it expanded at its new index.
+        let _ = modal.update(Event::EditedSource {
+            action: EditAction::Move(0, crate::gui::common::EditDirection::Down),
+        });
+        assert!(matches!(
+            modal,
+            Modal::GridSettings {
+                expanded_source: Some(1),
+                ..
+            }
+        ));
+
+        // Editing one source's filter produces a mixed aggregate state.
+        let _ = modal.update(Event::EditedSourceFilter {
+            index: 1,
+            filter: media::SourceFilter {
+                audio: false,
+                video: true,
+                image: true,
+            },
+        });
+        if let Modal::GridSettings { settings, .. } = &modal {
+            assert_eq!(
+                grid::AggregateFilterState {
+                    audio: grid::FilterState::Some,
+                    video: grid::FilterState::All,
+                    image: grid::FilterState::All,
+                },
+                settings.aggregate_source_filter_state()
+            );
+        } else {
+            panic!("expected GridSettings modal");
+        }
+
+        // Bulk edit applies to every source.
+        let _ = modal.update(Event::EditedAllSourceFilters {
+            audio: Some(false),
+            video: None,
+            image: None,
+        });
+        if let Modal::GridSettings { settings, .. } = &modal {
+            assert_eq!(grid::FilterState::None, settings.aggregate_source_filter_state().audio);
+            assert!(settings.sources.iter().all(|s| !s.filter().audio));
+        } else {
+            panic!("expected GridSettings modal");
+        }
+
+        // Removing the expanded source collapses it.
+        let _ = modal.update(Event::EditedSource {
+            action: EditAction::Remove(1),
+        });
+        assert!(matches!(
+            modal,
+            Modal::GridSettings {
+                expanded_source: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn source_indicator_hides_unanimous_group_filters_and_flags_differences() {
+        let mut no_image = media::Source::new_path(StrictPath::new("/a"));
+        no_image.set_filter(media::SourceFilter {
+            audio: true,
+            video: true,
+            image: false,
+        });
+        let default_source = media::Source::new_path(StrictPath::new("/b"));
+
+        // Single source (no top bar): disabled media type shows indicator.
+        assert!(source_has_indicator(&no_image, None));
+        assert!(!source_has_indicator(&default_source, None));
+
+        // Multiple sources with unanimous filter: no dots for the unanimous filter.
+        let unanimous = grid::Settings {
+            sources: vec![no_image.clone(), no_image.clone()],
+            ..Default::default()
+        }
+        .aggregate_source_filter_state();
+        assert!(!source_has_indicator(&no_image, Some(unanimous)));
+
+        // Non-default order still shows indicator even when filters are unanimous.
+        let mut seq_no_image = no_image.clone();
+        seq_no_image.set_order(media::SourceOrder::Sequential);
+        assert!(source_has_indicator(&seq_no_image, Some(unanimous)));
+
+        // Multiple sources with mixed filter: only the restricted source gets a dot.
+        let mixed = grid::Settings {
+            sources: vec![no_image.clone(), default_source.clone()],
+            ..Default::default()
+        }
+        .aggregate_source_filter_state();
+        assert!(source_has_indicator(&no_image, Some(mixed)));
+        assert!(!source_has_indicator(&default_source, Some(mixed)));
     }
 
     #[test]

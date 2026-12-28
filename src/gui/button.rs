@@ -37,6 +37,11 @@ impl CustomButton<'_> {
         self
     }
 
+    pub fn class(mut self, class: style::Button) -> Self {
+        self.class = class;
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self

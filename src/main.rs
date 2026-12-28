@@ -282,10 +282,12 @@ fn main() {
 
     match args.sub {
         None => {
+            let filter = args.source_filter();
             let mut sources = cli::parse_sources(args.sources);
             sources.extend(args.glob.into_iter().map(media::Source::new_glob));
             for source in &mut sources {
                 source.set_order(args.order);
+                source.set_filter(filter);
             }
 
             match load_config_gui() {

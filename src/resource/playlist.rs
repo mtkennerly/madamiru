@@ -282,6 +282,9 @@ mod tests {
                       - path:
                           path: tmp
                           order: sequential
+                          filter:
+                            audio: false
+                            image: false
                     max_media: 4
                     content_fit: crop
                     orientation: vertical
@@ -297,6 +300,11 @@ mod tests {
 
         let mut source = media::Source::new_path(StrictPath::new("tmp"));
         source.set_order(media::SourceOrder::Sequential);
+        source.set_filter(media::SourceFilter {
+            audio: false,
+            video: true,
+            image: false,
+        });
 
         assert_eq!(
             Playlist {

@@ -1,6 +1,7 @@
 ## Unreleased
 
 * Added:
+  * You can now disable audio, video, and/or images per source in a playlist.
   * Number inputs now have plus/minus buttons and support up/down arrow keys, in addition to editing directly as text.
   * You can now set the theme to `System` to match the computer's light/dark mode.
 * Changed:

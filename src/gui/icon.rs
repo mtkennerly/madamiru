@@ -14,7 +14,6 @@ pub enum Icon {
     File,
     FileOpen,
     FolderOpen,
-    FormatListNumbered,
     Gradient,
     Image,
     Link,
@@ -42,6 +41,7 @@ pub enum Icon {
     SplitHorizontal,
     SplitVertical,
     TimerRefresh,
+    Tune,
     Unlink,
     VolumeHigh,
 }
@@ -57,7 +57,6 @@ impl Icon {
             Self::File => '\u{e24d}',
             Self::FileOpen => '\u{eaf3}',
             Self::FolderOpen => '\u{E2C8}',
-            Self::FormatListNumbered => '\u{e242}',
             Self::Gradient => '\u{e3e9}',
             Self::Image => '\u{e3f4}',
             Self::Link => '\u{e157}',
@@ -85,6 +84,7 @@ impl Icon {
             Self::SplitHorizontal => '\u{e8d4}',
             Self::SplitVertical => '\u{e8d5}',
             Self::TimerRefresh => '\u{e889}',
+            Self::Tune => '\u{e429}',
             Self::Unlink => '\u{e16f}',
             Self::VolumeHigh => '\u{e050}',
         }

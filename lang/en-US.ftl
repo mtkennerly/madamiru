@@ -16,6 +16,8 @@ thing-media = Media
 thing-media-padding = Media padding
 thing-minimum-animation-loops = Minimum animation loops
 thing-mode = Mode
+# Playback order for a media source (random or sequential).
+thing-order = Order
 thing-orientation = Orientation
 # Path to a file/folder on the system.
 thing-path = Path
@@ -25,6 +27,7 @@ thing-settings = Settings
 thing-sources = Sources
 # Visual theme for the application.
 thing-theme = Theme
+thing-video = Video
 thing-visualizer = Visualizer
 thing-visualizer-chladni-plate = Chladni plate
 thing-visualizer-chromagram-astrolabe = Chromagram astrolabe

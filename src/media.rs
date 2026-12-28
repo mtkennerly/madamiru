@@ -53,15 +53,10 @@ pub enum SourceOrder {
 }
 
 impl SourceOrder {
+    pub const ALL: &'static [Self] = &[Self::Random, Self::Sequential];
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
-    }
-
-    pub fn next(&self) -> Self {
-        match self {
-            Self::Random => Self::Sequential,
-            Self::Sequential => Self::Random,
-        }
     }
 }
 
@@ -70,6 +65,46 @@ impl ToString for SourceOrder {
         match self {
             Self::Random => lang::state::random(),
             Self::Sequential => lang::state::sequential(),
+        }
+    }
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(default)]
+pub struct SourceFilter {
+    pub audio: bool,
+    pub video: bool,
+    pub image: bool,
+}
+
+impl Default for SourceFilter {
+    fn default() -> Self {
+        Self {
+            audio: true,
+            video: true,
+            image: true,
+        }
+    }
+}
+
+impl SourceFilter {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn allows(&self, media: &Media) -> bool {
+        self.allows_category(media.category())
+    }
+
+    pub fn allows_category(&self, category: Category) -> bool {
+        match category {
+            Category::Image => self.image,
+            #[cfg(feature = "audio")]
+            Category::Audio => self.audio,
+            #[cfg(feature = "video")]
+            Category::Video => self.video,
         }
     }
 }
@@ -89,11 +124,15 @@ pub enum Source {
         path: StrictPath,
         #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
         order: SourceOrder,
+        #[serde(default, skip_serializing_if = "SourceFilter::is_default")]
+        filter: SourceFilter,
     },
     Glob {
         pattern: String,
         #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
         order: SourceOrder,
+        #[serde(default, skip_serializing_if = "SourceFilter::is_default")]
+        filter: SourceFilter,
     },
 }
 
@@ -102,6 +141,7 @@ impl Source {
         Self::Path {
             path,
             order: SourceOrder::default(),
+            filter: SourceFilter::default(),
         }
     }
 
@@ -109,6 +149,7 @@ impl Source {
         Self::Glob {
             pattern,
             order: SourceOrder::default(),
+            filter: SourceFilter::default(),
         }
     }
 
@@ -133,6 +174,20 @@ impl Source {
         }
     }
 
+    pub fn filter(&self) -> SourceFilter {
+        match self {
+            Self::Path { filter, .. } | Self::Glob { filter, .. } => *filter,
+        }
+    }
+
+    pub fn set_filter(&mut self, value: SourceFilter) {
+        match self {
+            Self::Path { filter, .. } | Self::Glob { filter, .. } => {
+                *filter = value;
+            }
+        }
+    }
+
     pub fn kind(&self) -> SourceKind {
         match self {
             Self::Path { .. } => SourceKind::Path,
@@ -143,16 +198,22 @@ impl Source {
     pub fn set_kind(&mut self, kind: SourceKind) {
         let raw = self.raw().to_string();
         let order = self.order();
+        let filter = self.filter();
 
         match kind {
             SourceKind::Path => {
                 *self = Self::Path {
                     path: StrictPath::new(raw),
                     order,
+                    filter,
                 };
             }
             SourceKind::Glob => {
-                *self = Self::Glob { pattern: raw, order };
+                *self = Self::Glob {
+                    pattern: raw,
+                    order,
+                    filter,
+                };
             }
         }
     }
@@ -191,16 +252,18 @@ impl Source {
 
     pub fn fill_placeholders(&self, playlist: &StrictPath) -> Self {
         match self {
-            Self::Path { path, order } => Self::Path {
+            Self::Path { path, order, filter } => Self::Path {
                 path: fill_placeholders_in_path(path, Some(playlist)),
                 order: *order,
+                filter: *filter,
             },
-            Self::Glob { pattern, order } => Self::Glob {
+            Self::Glob { pattern, order, filter } => Self::Glob {
                 pattern: match pattern.strip_prefix(placeholder::PLAYLIST) {
                     Some(suffix) => format!("{}{}", playlist.render(), suffix),
                     None => pattern.clone(),
                 },
                 order: *order,
+                filter: *filter,
             },
         }
     }
@@ -215,6 +278,7 @@ impl Default for Source {
         Self::Path {
             path: Default::default(),
             order: SourceOrder::default(),
+            filter: SourceFilter::default(),
         }
     }
 }
@@ -591,6 +655,7 @@ impl Collection {
 
         sources
             .iter()
+            .filter(|source| source.filter().allows(media))
             .filter_map(|source| self.media.get(&source.key()))
             .all(|known| !known.contains(media))
     }
@@ -648,12 +713,14 @@ impl Collection {
                                 if inline_budget > 0 {
                                     inline_budget -= 1;
                                     if let Some(media) = Media::identify(&file) {
+                                        if original_source.filter().allows(&media) {
+                                            inline_budget = 0;
+                                        }
                                         scans.push(Scan::Found {
                                             media,
                                             source: original_source.clone(),
                                             context,
                                         });
-                                        inline_budget = 0;
                                     }
                                     continue;
                                 }
@@ -738,7 +805,8 @@ impl Collection {
         let Some(media) = self.media.get(&source.key()) else {
             return vec![];
         };
-        let mut items: Vec<_> = media.iter().collect();
+        let filter = source.filter();
+        let mut items: Vec<_> = media.iter().filter(|m| filter.allows(m)).collect();
         items.sort_by_key(|m| m.path());
         items
     }
@@ -793,7 +861,8 @@ impl Collection {
             match source.order() {
                 SourceOrder::Random => {
                     if let Some(media) = self.media.get(&source.key()) {
-                        candidates.extend(media.iter().filter(|m| is_eligible(m)));
+                        let filter = source.filter();
+                        candidates.extend(media.iter().filter(|m| filter.allows(m) && is_eligible(m)));
                     }
                 }
                 SourceOrder::Sequential => {
@@ -823,7 +892,12 @@ impl Collection {
     pub fn all_for_sources(&self, sources: &[Source]) -> BTreeSet<&Media> {
         sources
             .iter()
-            .filter_map(|source| self.media.get(&source.key()))
+            .filter_map(|source| {
+                let filter = source.filter();
+                self.media
+                    .get(&source.key())
+                    .map(move |known| known.iter().filter(move |media| filter.allows(media)))
+            })
             .flatten()
             .unique()
             .collect()
@@ -1411,5 +1485,104 @@ mod tests {
             expected_video,
             matches!(Media::identify(&path), Some(Media::Video { .. }))
         );
+    }
+
+    #[test]
+    fn source_filter_is_preserved_across_kind_and_placeholder_changes() {
+        let filter = SourceFilter {
+            audio: false,
+            video: true,
+            image: false,
+        };
+        let mut source = Source::new_path(StrictPath::new(format!("{}/foo", placeholder::PLAYLIST)));
+        source.set_filter(filter);
+
+        let filled = source.fill_placeholders(&StrictPath::new("/tmp"));
+        assert_eq!(filter, filled.filter());
+
+        source.set_kind(SourceKind::Glob);
+        assert_eq!(filter, source.filter());
+
+        let filled_glob = source.fill_placeholders(&StrictPath::new("/tmp"));
+        assert_eq!(filter, filled_glob.filter());
+    }
+
+    #[cfg(all(feature = "audio", feature = "video"))]
+    #[test]
+    fn source_filter_controls_pick_one_all_for_sources_and_is_outdated() {
+        let path = StrictPath::new("/mixed");
+        let img = Media::Image {
+            path: StrictPath::new("/mixed/01.png"),
+        };
+        let aud = Media::Audio {
+            path: StrictPath::new("/mixed/02.mp3"),
+        };
+        let vid = Media::Video {
+            path: StrictPath::new("/mixed/03.mp4"),
+        };
+
+        let mut collection = Collection::default();
+        let base = Source::new_path(path.clone());
+        collection.insert(base.clone(), img.clone());
+        collection.insert(base.clone(), aud.clone());
+        collection.insert(base.clone(), vid.clone());
+
+        let mut audio_only = Source::new_path(path.clone());
+        audio_only.set_filter(SourceFilter {
+            audio: true,
+            video: false,
+            image: false,
+        });
+
+        let mut seq_video_only = Source::new_path(path.clone());
+        seq_video_only.set_order(SourceOrder::Sequential);
+        seq_video_only.set_filter(SourceFilter {
+            audio: false,
+            video: true,
+            image: false,
+        });
+
+        // Random source with audio-only filter only picks audio.
+        let audio_sources = vec![audio_only.clone()];
+        assert_eq!(
+            Some(aud.clone()),
+            collection.pick_one(&audio_sources, HashSet::new(), None)
+        );
+        assert_eq!(BTreeSet::from([&aud]), collection.all_for_sources(&audio_sources));
+        assert!(!collection.is_outdated(&aud, &audio_sources));
+        assert!(collection.is_outdated(&img, &audio_sources));
+        assert!(collection.is_outdated(&vid, &audio_sources));
+
+        // Sequential source with video-only filter only picks video.
+        let video_sources = vec![seq_video_only.clone()];
+        assert_eq!(
+            Some(vid.clone()),
+            collection.pick_one(&video_sources, HashSet::new(), None)
+        );
+        assert_eq!(BTreeSet::from([&vid]), collection.all_for_sources(&video_sources));
+        assert!(!collection.is_outdated(&vid, &video_sources));
+        assert!(collection.is_outdated(&aud, &video_sources));
+        assert!(collection.is_outdated(&img, &video_sources));
+
+        // Same path in two sources with different filters combines both allowed sets.
+        let combined = vec![audio_only, seq_video_only];
+        assert_eq!(BTreeSet::from([&aud, &vid]), collection.all_for_sources(&combined));
+        assert!(!collection.is_outdated(&aud, &combined));
+        assert!(!collection.is_outdated(&vid, &combined));
+        assert!(collection.is_outdated(&img, &combined));
+
+        // All types disabled yields nothing.
+        let mut none_allowed = Source::new_path(path);
+        none_allowed.set_filter(SourceFilter {
+            audio: false,
+            video: false,
+            image: false,
+        });
+        let none_sources = vec![none_allowed];
+        assert_eq!(None, collection.pick_one(&none_sources, HashSet::new(), None));
+        assert!(collection.all_for_sources(&none_sources).is_empty());
+        assert!(collection.is_outdated(&img, &none_sources));
+        assert!(collection.is_outdated(&aud, &none_sources));
+        assert!(collection.is_outdated(&vid, &none_sources));
     }
 }

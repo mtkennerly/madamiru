@@ -315,6 +315,10 @@ pub mod thing {
         translate("thing-mode")
     }
 
+    pub fn order() -> String {
+        translate("thing-order")
+    }
+
     pub fn orientation() -> String {
         translate("thing-orientation")
     }
@@ -337,6 +341,11 @@ pub mod thing {
 
     pub fn theme() -> String {
         translate("thing-theme")
+    }
+
+    #[cfg(feature = "video")]
+    pub fn video() -> String {
+        translate("thing-video")
     }
 
     pub fn visualizer() -> String {

@@ -57,14 +57,78 @@ pub struct Settings {
     pub visualizer: VisualizerOverride,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterState {
+    None,
+    Some,
+    All,
+}
+
+impl FilterState {
+    fn from_flags(mut flags: impl Iterator<Item = bool>) -> Self {
+        let Some(first) = flags.next() else {
+            return Self::All;
+        };
+        if flags.all(|flag| flag == first) {
+            if first { Self::All } else { Self::None }
+        } else {
+            Self::Some
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AggregateFilterState {
+    pub audio: FilterState,
+    pub video: FilterState,
+    pub image: FilterState,
+}
+
 impl Settings {
-    pub fn with_source(mut self, source: media::Source) -> Self {
+    pub fn aggregate_source_filter(&self) -> media::SourceFilter {
+        if self.sources.is_empty() {
+            media::SourceFilter::default()
+        } else {
+            media::SourceFilter {
+                audio: self.sources.iter().any(|s| s.filter().audio),
+                video: self.sources.iter().any(|s| s.filter().video),
+                image: self.sources.iter().any(|s| s.filter().image),
+            }
+        }
+    }
+
+    pub fn aggregate_source_filter_state(&self) -> AggregateFilterState {
+        AggregateFilterState {
+            audio: FilterState::from_flags(self.sources.iter().map(|s| s.filter().audio)),
+            video: FilterState::from_flags(self.sources.iter().map(|s| s.filter().video)),
+            image: FilterState::from_flags(self.sources.iter().map(|s| s.filter().image)),
+        }
+    }
+
+    pub fn push_source(&mut self, mut source: media::Source) {
+        if !self.sources.is_empty() && source.filter().is_default() {
+            source.set_filter(self.aggregate_source_filter());
+        }
         self.sources.push(source);
+    }
+
+    pub fn with_source(mut self, source: media::Source) -> Self {
+        self.push_source(source);
         self
     }
 
     pub fn with_sources(mut self, sources: Vec<media::Source>) -> Self {
-        self.sources.extend(sources);
+        if self.sources.is_empty() {
+            self.sources.extend(sources);
+        } else {
+            let filter = self.aggregate_source_filter();
+            self.sources.extend(sources.into_iter().map(|mut source| {
+                if source.filter().is_default() {
+                    source.set_filter(filter);
+                }
+                source
+            }));
+        }
         self
     }
 }
@@ -802,5 +866,30 @@ impl Grid {
                     .tooltip(lang::action::close()),
             )
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::path::StrictPath;
+
+    #[test]
+    fn with_sources_preserves_explicit_filters_and_inherits_aggregate_for_new_default_sources() {
+        let video_only = media::SourceFilter {
+            audio: false,
+            video: true,
+            image: false,
+        };
+        let mut cli_source = media::Source::new_path(StrictPath::new("/clips"));
+        cli_source.set_filter(video_only);
+
+        // Initial grid from CLI sources preserves explicit filters.
+        let settings = Settings::default().with_sources(vec![cli_source]);
+        assert_eq!(video_only, settings.sources[0].filter());
+
+        // Appending a new default source inherits the existing group's aggregate filter.
+        let settings = settings.with_source(media::Source::new_path(StrictPath::new("/more")));
+        assert_eq!(video_only, settings.sources[1].filter());
     }
 }
