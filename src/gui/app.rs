@@ -1,7 +1,11 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
+
+const MAX_CONCURRENT_SCANS: usize = 4;
+const SCAN_BATCH_SIZE_IDLE: usize = 1;
+const SCAN_BATCH_SIZE_FILLED: usize = 8;
 
 use iced::{Length, Padding, Subscription, Task, keyboard, widget::pane_grid};
 use itertools::Itertools;
@@ -46,6 +50,8 @@ pub struct App {
     modifiers: keyboard::Modifiers,
     grids: pane_grid::State<Grid>,
     media: media::Collection,
+    pending_scans: VecDeque<media::Scan>,
+    in_flight_scans: usize,
     last_tick: Instant,
     #[allow(unused)] // TODO: https://github.com/iced-rs/iced/pull/2691
     dragging_pane: bool,
@@ -221,6 +227,8 @@ impl App {
                 modifiers: Default::default(),
                 grids,
                 media: Default::default(),
+                pending_scans: VecDeque::new(),
+                in_flight_scans: 0,
                 last_tick: Instant::now(),
                 dragging_pane: false,
                 dragged_files: Default::default(),
@@ -253,16 +261,93 @@ impl App {
         self.theme
     }
 
-    fn refresh(&mut self, context: media::RefreshContext) {
+    fn refresh(&mut self, context: media::RefreshContext) -> Task<Message> {
         self.media.prune(&self.all_sources());
-        for (_id, grid) in self.grids.iter_mut() {
-            grid.refresh(
-                &mut self.media,
-                &self.config.playback,
-                context,
-                &self.custom_visualizers,
-            );
+        let mut tasks = Vec::new();
+        for (grid_id, grid) in self.grids.iter_mut() {
+            let loads = grid.refresh(&self.media, &self.config.playback, context);
+            if !loads.is_empty() {
+                tasks.push(Self::spawn_player_loads(*grid_id, loads));
+            }
         }
+        self.selection.ensure_valid_in_grid(self.selectables_in_grid());
+        Task::batch(tasks)
+    }
+
+    fn spawn_player_loads(grid_id: grid::Id, loads: Vec<grid::PendingLoad>) -> Task<Message> {
+        let tasks = loads.into_iter().map(move |load| {
+            Task::future(async move {
+                let media_for_worker = load.media.clone();
+                let outcome = match tokio::task::spawn_blocking(move || player::prepare_media(&media_for_worker)).await
+                {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        log::error!("Failed to join task for player load: {error:?}");
+                        player::LoadOutcome::Error(error.to_string())
+                    }
+                };
+                Message::PlayerLoaded {
+                    grid_id,
+                    load_id: load.load_id,
+                    media: load.media,
+                    loaded: player::LoadedMedia::new(outcome),
+                }
+            })
+        });
+        Task::batch(tasks)
+    }
+
+    fn prune_pending_scans(&mut self) {
+        let active_keys: HashSet<_> = self.all_sources().iter().map(media::Source::key).collect();
+        self.pending_scans
+            .retain(|scan| active_keys.contains(&scan.source_key()));
+    }
+
+    fn pump_scans(&mut self) -> Task<Message> {
+        let needs_media = self.grids.iter().any(|(_, grid)| grid.has_idle_players());
+        let batch_size = if needs_media {
+            SCAN_BATCH_SIZE_IDLE
+        } else {
+            SCAN_BATCH_SIZE_FILLED
+        };
+        let mut tasks = Vec::new();
+
+        while self.in_flight_scans < MAX_CONCURRENT_SCANS && !self.pending_scans.is_empty() {
+            let mut batch = Vec::with_capacity(batch_size);
+            for _ in 0..batch_size {
+                let Some(scan) = self.pending_scans.pop_front() else {
+                    break;
+                };
+                batch.push(scan);
+            }
+            if batch.is_empty() {
+                break;
+            }
+            self.in_flight_scans += 1;
+            tasks.push(Task::future(async move {
+                let scans = match tokio::task::spawn_blocking(move || {
+                    let mut out = Vec::new();
+                    for scan in batch {
+                        out.extend(media::Collection::find(scan));
+                    }
+                    out
+                })
+                .await
+                {
+                    Ok(scans) => scans,
+                    Err(error) => {
+                        log::error!("Failed to join task for queued media scan: {error:?}");
+                        Vec::new()
+                    }
+                };
+                Message::MediaScanned {
+                    scans,
+                    from_queue: true,
+                }
+            }));
+        }
+
+        Task::batch(tasks)
     }
 
     fn all_idle(&self) -> bool {
@@ -308,7 +393,7 @@ impl App {
         self.save_config();
 
         for (_grid_id, grid) in self.grids.iter_mut() {
-            grid.update_all_players(
+            let _ = grid.update_all_players(
                 player::Event::SetPause(paused),
                 &mut self.media,
                 &self.config.playback,
@@ -377,7 +462,7 @@ impl App {
         self.save_config();
 
         for (_grid_id, grid) in self.grids.iter_mut() {
-            grid.update_all_players(
+            let _ = grid.update_all_players(
                 player::Event::SetMute(muted),
                 &mut self.media,
                 &self.config.playback,
@@ -391,7 +476,7 @@ impl App {
         self.save_config();
 
         for (_grid_id, grid) in self.grids.iter_mut() {
-            grid.update_all_players(
+            let _ = grid.update_all_players(
                 player::Event::SetVolume(volume),
                 &mut self.media,
                 &self.config.playback,
@@ -454,7 +539,10 @@ impl App {
                 })
                 .await
                 {
-                    Ok(scans) => Message::MediaScanned(scans),
+                    Ok(scans) => Message::MediaScanned {
+                        scans,
+                        from_queue: false,
+                    },
                     Err(error) => {
                         log::error!("Failed to join task for media scan: {error:?}");
                         Message::Ignore
@@ -464,15 +552,6 @@ impl App {
         }
 
         Task::batch(tasks)
-    }
-
-    fn find_media_one(scan: media::Scan) -> Task<Message> {
-        Task::future(async move {
-            match tokio::task::spawn_blocking(move || media::Collection::find(scan)).await {
-                Ok(scans) => Message::MediaScanned(scans),
-                Err(_) => Message::Ignore,
-            }
-        })
     }
 
     fn build_playlist(&self) -> Playlist {
@@ -652,20 +731,24 @@ impl App {
         out
     }
 
-    fn handle_grid_update(&mut self, update: grid::Update, grid_id: grid::Id) {
+    fn handle_grid_update(&mut self, update: grid::Update, grid_id: grid::Id) -> Task<Message> {
         match update {
             grid::Update::PauseChanged { category, paused } => {
                 self.update_playback();
                 self.synchronize_players(grid_id, category, player::Event::SetPause(paused));
+                Task::none()
             }
             grid::Update::MuteChanged => {
                 self.update_playback();
+                Task::none()
             }
             grid::Update::RelativePositionChanged { category, position } => {
                 self.synchronize_players(grid_id, category, player::Event::SeekRelative(position));
+                Task::none()
             }
             grid::Update::Step { category, step } => {
                 self.synchronize_players(grid_id, category, player::Event::Step(step));
+                Task::none()
             }
             grid::Update::PlayerClosed => {
                 self.playlist_dirty = true;
@@ -677,7 +760,9 @@ impl App {
                 {
                     self.show_modal(Modal::new_grid_settings(grid_id, grid.settings()));
                 };
+                Task::none()
             }
+            grid::Update::Load(load) => Self::spawn_player_loads(grid_id, vec![load]),
         }
     }
 
@@ -692,7 +777,7 @@ impl App {
 
                 // If we don't pause first, you may still hear the videos for a moment after the app closes.
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(
+                    let _ = grid.update_all_players(
                         player::Event::SetPause(true),
                         &mut self.media,
                         &self.config.playback,
@@ -706,15 +791,14 @@ impl App {
                 let elapsed = instant - self.last_tick;
                 self.last_tick = instant;
 
-                for (_id, grid) in self.grids.iter_mut() {
-                    grid.tick(
-                        elapsed,
-                        &mut self.media,
-                        &self.config.playback,
-                        &self.custom_visualizers,
-                    );
+                let mut tasks = Vec::new();
+                for (grid_id, grid) in self.grids.iter_mut() {
+                    let loads = grid.tick(elapsed, &self.media, &self.config.playback);
+                    if !loads.is_empty() {
+                        tasks.push(Self::spawn_player_loads(*grid_id, loads));
+                    }
                 }
-                Task::none()
+                Task::batch(tasks)
             }
             #[cfg(feature = "audio")]
             Message::CheckAudio => {
@@ -1044,10 +1128,7 @@ impl App {
                 self.close_modal();
                 Self::open_url(url)
             }
-            Message::Refresh => {
-                self.refresh(media::RefreshContext::Manual);
-                Task::none()
-            }
+            Message::Refresh => self.refresh(media::RefreshContext::Manual),
             Message::SetPause(flag) => {
                 self.set_paused(flag);
                 Task::none()
@@ -1072,7 +1153,7 @@ impl App {
                 };
 
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(
+                    let _ = grid.update_all_players(
                         event.clone(),
                         &mut self.media,
                         &self.config.playback,
@@ -1084,7 +1165,7 @@ impl App {
             }
             Message::Step(step) => {
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(
+                    let _ = grid.update_all_players(
                         player::Event::Step(step),
                         &mut self.media,
                         &self.config.playback,
@@ -1108,7 +1189,7 @@ impl App {
                     &self.config.playback,
                     &self.custom_visualizers,
                 ) {
-                    self.handle_grid_update(update, grid_id);
+                    return self.handle_grid_update(update, grid_id);
                 }
                 Task::none()
             }
@@ -1133,19 +1214,17 @@ impl App {
                                     }
                                 }
                             }
-                            self.refresh(context);
-                            return Self::find_media(sources, context, self.playlist_path.clone(), Some(&self.media));
+                            let refresh_task = self.refresh(context);
+                            self.prune_pending_scans();
+                            let find_task =
+                                Self::find_media(sources, context, self.playlist_path.clone(), Some(&self.media));
+                            return Task::batch([refresh_task, find_task]);
                         }
                         modal::Update::PlayMedia { grid_id, media } => {
-                            if let Some(grid) = self.grids.get_mut(grid_id)
-                                && grid.add_player_with_media(
-                                    media,
-                                    &mut self.media,
-                                    &self.config.playback,
-                                    &self.custom_visualizers,
-                                )
-                            {
+                            if let Some(grid) = self.grids.get_mut(grid_id) {
+                                let load = grid.add_player_with_media(media, &self.config.playback);
                                 self.playlist_dirty = true;
+                                return Self::spawn_player_loads(grid_id, vec![load]);
                             }
                         }
                         modal::Update::Task(task) => {
@@ -1159,19 +1238,34 @@ impl App {
                 self.show_modal(Modal::Settings);
                 Task::none()
             }
-            Message::FindMedia => Self::find_media(
-                self.all_sources(),
-                media::RefreshContext::Automatic,
-                self.playlist_path.clone(),
-                Some(&self.media),
-            ),
-            Message::MediaScanned(scans) => {
-                let mut tasks = vec![];
+            Message::FindMedia => {
+                if !self.pending_scans.is_empty() || self.in_flight_scans > 0 {
+                    return Task::none();
+                }
+                Self::find_media(
+                    self.all_sources(),
+                    media::RefreshContext::Automatic,
+                    self.playlist_path.clone(),
+                    Some(&self.media),
+                )
+            }
+            Message::MediaScanned { scans, from_queue } => {
+                if from_queue {
+                    self.in_flight_scans = self.in_flight_scans.saturating_sub(1);
+                }
+                let active_keys: HashSet<_> = self.all_sources().iter().map(media::Source::key).collect();
+                let mut refresh_context = None;
+                let mut pruned = false;
+                let mut identify_scans = Vec::new();
+
                 for scan in scans {
+                    if !active_keys.contains(&scan.source_key()) {
+                        continue;
+                    }
                     match scan {
                         media::Scan::Found { source, media, context } => {
                             self.media.insert(source, media);
-                            self.refresh(context);
+                            refresh_context = Some(context);
                         }
                         media::Scan::Prune {
                             source,
@@ -1179,15 +1273,62 @@ impl App {
                             context,
                         } => {
                             if self.media.remove_all(&source, &missing) {
-                                self.refresh(context);
+                                pruned = true;
+                                refresh_context = Some(context);
                             }
                         }
-                        scan => {
-                            tasks.push(Self::find_media_one(scan));
+                        scan @ media::Scan::Identify { .. } => {
+                            identify_scans.push(scan);
+                        }
+                        scan @ media::Scan::Source { .. } => {
+                            self.pending_scans.push_back(scan);
                         }
                     }
                 }
+
+                // Prioritize `Scan::Identify` ahead of queued `Scan::Source` items so glob
+                // sources identify and display their first files immediately instead of
+                // stat-ing every match first, while preserving order within each batch.
+                for scan in identify_scans.into_iter().rev() {
+                    self.pending_scans.push_front(scan);
+                }
+
+                let mut tasks = Vec::new();
+                if let Some(context) = refresh_context
+                    && (pruned
+                        || context == media::RefreshContext::Manual
+                        || self.grids.iter().any(|(_, grid)| grid.has_idle_players()))
+                {
+                    tasks.push(self.refresh(context));
+                }
+                tasks.push(self.pump_scans());
                 Task::batch(tasks)
+            }
+            Message::PlayerLoaded {
+                grid_id,
+                load_id,
+                media,
+                loaded,
+            } => {
+                let Some(outcome) = loaded.take() else {
+                    return Task::none();
+                };
+                let retry = self.grids.get_mut(grid_id).and_then(|grid| {
+                    grid.finish_load(
+                        load_id,
+                        media,
+                        outcome,
+                        &mut self.media,
+                        &self.config.playback,
+                        &self.custom_visualizers,
+                    )
+                });
+                self.update_playback();
+                self.selection.ensure_valid_in_grid(self.selectables_in_grid());
+                match retry {
+                    Some(load) => Self::spawn_player_loads(grid_id, vec![load]),
+                    None => Task::none(),
+                }
             }
             Message::FileDragDrop(path) => {
                 if path.file_extension().is_some_and(|ext| ext == Playlist::EXTENSION) {
@@ -1248,7 +1389,7 @@ impl App {
             }
             Message::WindowFocused => {
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(
+                    let _ = grid.update_all_players(
                         player::Event::WindowFocused,
                         &mut self.media,
                         &self.config.playback,
@@ -1259,7 +1400,7 @@ impl App {
             }
             Message::WindowUnfocused => {
                 for (_grid_id, grid) in self.grids.iter_mut() {
-                    grid.update_all_players(
+                    let _ = grid.update_all_players(
                         player::Event::WindowUnfocused,
                         &mut self.media,
                         &self.config.playback,
@@ -1318,6 +1459,8 @@ impl App {
                     PaneEvent::Close { grid_id } => {
                         self.playlist_dirty = true;
                         self.grids.close(grid_id);
+                        self.media.prune(&self.all_sources());
+                        self.prune_pending_scans();
                         self.update_playback();
                         self.selection.clear();
                     }
@@ -1326,9 +1469,10 @@ impl App {
                             return Task::none();
                         };
 
-                        match grid.add_player(&mut self.media, &self.config.playback, &self.custom_visualizers) {
-                            Ok(_) => {
+                        match grid.add_player(&self.media, &self.config.playback) {
+                            Ok(load) => {
                                 self.playlist_dirty = true;
+                                return Self::spawn_player_loads(grid_id, vec![load]);
                             }
                             Err(e) => match e {
                                 grid::Error::NoMediaAvailable => {
@@ -1364,7 +1508,7 @@ impl App {
                     }
                     PaneEvent::SetMute { grid_id, muted } => {
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(
+                            let _ = grid.update_all_players(
                                 player::Event::SetMute(muted),
                                 &mut self.media,
                                 &self.config.playback,
@@ -1376,7 +1520,7 @@ impl App {
                     }
                     PaneEvent::SetPause { grid_id, paused } => {
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(
+                            let _ = grid.update_all_players(
                                 player::Event::SetPause(paused),
                                 &mut self.media,
                                 &self.config.playback,
@@ -1394,7 +1538,7 @@ impl App {
                         };
 
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(
+                            let _ = grid.update_all_players(
                                 event.clone(),
                                 &mut self.media,
                                 &self.config.playback,
@@ -1410,7 +1554,7 @@ impl App {
                         let event = player::Event::Step(step);
 
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(
+                            let _ = grid.update_all_players(
                                 event.clone(),
                                 &mut self.media,
                                 &self.config.playback,
@@ -1424,12 +1568,13 @@ impl App {
                     }
                     PaneEvent::Refresh { grid_id } => {
                         if let Some(grid) = self.grids.get_mut(grid_id) {
-                            grid.update_all_players(
+                            let loads = grid.update_all_players(
                                 player::Event::Refresh,
                                 &mut self.media,
                                 &self.config.playback,
                                 &self.custom_visualizers,
                             );
+                            return Self::spawn_player_loads(grid_id, loads);
                         }
                     }
                 }
@@ -1447,6 +1592,7 @@ impl App {
                 self.playlist_dirty = false;
                 self.playlist_path = None;
                 self.media.clear();
+                self.pending_scans.clear();
 
                 Task::none()
             }
@@ -1482,14 +1628,16 @@ impl App {
                         self.playlist_path = Some(path.clone());
 
                         let context = media::RefreshContext::Playlist;
+                        self.pending_scans.clear();
                         self.grids = Self::load_playlist(playlist);
-                        self.refresh(context);
-                        Self::find_media(
+                        let refresh_task = self.refresh(context);
+                        let find_task = Self::find_media(
                             self.all_sources(),
                             context,
                             self.playlist_path.clone(),
                             Some(&self.media),
-                        )
+                        );
+                        Task::batch([refresh_task, find_task])
                     }
                     Err(e) => {
                         self.show_error(e);
@@ -1884,5 +2032,170 @@ mod tests {
         app.flush_all_saves();
         assert!(app.pending_save.is_empty());
         assert_eq!(config::Theme::Light, Config::load().unwrap().view.theme);
+    }
+
+    #[test]
+    fn media_scanned_drops_stale_sources_and_prioritizes_identify_in_order() {
+        let active = media::Source::new_glob("/active/*.svg".to_string());
+        let stale = media::Source::new_path(StrictPath::new("/stale"));
+
+        let (mut app, _) = App::new(Flags::default(), Config::default());
+        let grid_id = *app.grids.iter().next().unwrap().0;
+        let _ = app
+            .grids
+            .get_mut(grid_id)
+            .unwrap()
+            .set_settings(grid::Settings::default().with_source(active.clone()));
+
+        let s1 = media::Scan::Source {
+            source: media::Source::new_path(StrictPath::new("/active/1.svg")),
+            original_source: Some(active.clone()),
+            playlist: None,
+            context: media::RefreshContext::Launch,
+        };
+        let s2 = media::Scan::Source {
+            source: media::Source::new_path(StrictPath::new("/active/2.svg")),
+            original_source: Some(active.clone()),
+            playlist: None,
+            context: media::RefreshContext::Launch,
+        };
+        let stale_queued = media::Scan::Identify {
+            source: stale.clone(),
+            path: StrictPath::new("/stale/1.svg"),
+            context: media::RefreshContext::Launch,
+        };
+        app.pending_scans.push_back(s1.clone());
+        app.pending_scans.push_back(stale_queued);
+        app.pending_scans.push_back(s2.clone());
+
+        app.prune_pending_scans();
+        assert_eq!(
+            vec![s1.clone(), s2.clone()],
+            app.pending_scans.iter().cloned().collect::<Vec<_>>()
+        );
+
+        // Keep `pump_scans` from popping items so we can inspect exact queue order.
+        app.in_flight_scans = MAX_CONCURRENT_SCANS;
+
+        let id1 = media::Scan::Identify {
+            source: active.clone(),
+            path: StrictPath::new("/active/a.svg"),
+            context: media::RefreshContext::Launch,
+        };
+        let id2 = media::Scan::Identify {
+            source: active.clone(),
+            path: StrictPath::new("/active/b.svg"),
+            context: media::RefreshContext::Launch,
+        };
+        let s3 = media::Scan::Source {
+            source: media::Source::new_path(StrictPath::new("/active/3.svg")),
+            original_source: Some(active.clone()),
+            playlist: None,
+            context: media::RefreshContext::Launch,
+        };
+
+        let _ = app.update(Message::MediaScanned {
+            scans: vec![
+                media::Scan::Found {
+                    source: stale.clone(),
+                    media: media::Media::Svg {
+                        path: StrictPath::new("/stale/found.svg"),
+                    },
+                    context: media::RefreshContext::Launch,
+                },
+                media::Scan::Identify {
+                    source: stale.clone(),
+                    path: StrictPath::new("/stale/2.svg"),
+                    context: media::RefreshContext::Launch,
+                },
+                id1.clone(),
+                id2.clone(),
+                s3.clone(),
+            ],
+            from_queue: false,
+        });
+
+        assert!(app.media.media_for_source(&stale).is_empty());
+        assert_eq!(
+            vec![id1, id2, s1, s2, s3],
+            app.pending_scans.iter().cloned().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn player_loaded_missing_clears_selection_on_hidden_idle_slot() {
+        let source = media::Source::new_path(StrictPath::new("/missing-dir"));
+        let missing = media::Media::Svg {
+            path: StrictPath::new("/missing-dir/1.svg"),
+        };
+
+        let (mut app, _) = App::new(Flags::default(), Config::default());
+        let grid_id = *app.grids.iter().next().unwrap().0;
+        let _ = app
+            .grids
+            .get_mut(grid_id)
+            .unwrap()
+            .set_settings(grid::Settings::default().with_source(source.clone()));
+        app.media.insert(source, missing.clone());
+
+        let loads = app.grids.get_mut(grid_id).unwrap().refresh(
+            &app.media,
+            &app.config.playback,
+            media::RefreshContext::Launch,
+        );
+        assert_eq!(1, loads.len());
+
+        // Select the loading player slot.
+        app.selection.cycle(app.selectables(), false);
+        assert_eq!(Some((grid_id, Some(player::Id(0)))), app.selection.pair());
+
+        let _ = app.update(Message::PlayerLoaded {
+            grid_id,
+            load_id: loads[0].load_id,
+            media: missing,
+            loaded: player::LoadedMedia::new(player::LoadOutcome::Missing),
+        });
+
+        assert!(app.grids.get(grid_id).unwrap().player_ids().is_empty());
+        assert_eq!(None, app.selection.pair());
+    }
+
+    #[test]
+    fn player_loaded_preserves_grid_level_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("1.svg");
+        std::fs::write(&file, b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>").unwrap();
+
+        let source = media::Source::new_path(StrictPath::from(dir.path()));
+        let media = media::Media::Svg {
+            path: StrictPath::from(file.as_path()).normalized(),
+        };
+
+        let (mut app, _) = App::new(Flags::default(), Config::default());
+        let grid_id = *app.grids.iter().next().unwrap().0;
+        let grid = app.grids.get_mut(grid_id).unwrap();
+        let _ = grid.set_settings(grid::Settings::default().with_source(source.clone()));
+        app.media.insert(source, media.clone());
+
+        // Select the grid itself while it has 0 visible players.
+        app.selection.cycle(app.selectables(), false);
+        assert_eq!(Some((grid_id, None)), app.selection.pair());
+
+        let loads = app.grids.get_mut(grid_id).unwrap().refresh(
+            &app.media,
+            &app.config.playback,
+            media::RefreshContext::Launch,
+        );
+        assert_eq!(1, loads.len());
+
+        let outcome = player::prepare_media(&loads[0].media);
+        let _ = app.update(Message::PlayerLoaded {
+            grid_id,
+            load_id: loads[0].load_id,
+            media,
+            loaded: player::LoadedMedia::new(outcome),
+        });
+
+        assert_eq!(Some((grid_id, None)), app.selection.pair());
     }
 }

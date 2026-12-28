@@ -86,7 +86,16 @@ pub enum Message {
     },
     ShowSettings,
     FindMedia,
-    MediaScanned(Vec<media::Scan>),
+    MediaScanned {
+        scans: Vec<media::Scan>,
+        from_queue: bool,
+    },
+    PlayerLoaded {
+        grid_id: grid::Id,
+        load_id: player::LoadId,
+        media: media::Media,
+        loaded: player::LoadedMedia,
+    },
     FileDragDrop(StrictPath),
     FileDragDropGridSelected(grid::Id),
     WindowFocused,
@@ -349,6 +358,9 @@ impl Selection {
     }
 
     pub fn ensure_valid_in_grid(&mut self, available: Vec<(grid::Id, player::Id)>) {
+        if self.player.is_none() {
+            return;
+        }
         let known = self
             .grid
             .and_then(|grid_id| {

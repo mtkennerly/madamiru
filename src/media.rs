@@ -421,6 +421,21 @@ pub enum Scan {
     },
 }
 
+impl Scan {
+    pub fn source_key(&self) -> SourceKey {
+        match self {
+            Self::Source {
+                source,
+                original_source,
+                ..
+            } => original_source.as_ref().unwrap_or(source).key(),
+            Self::Identify { source, .. } => source.key(),
+            Self::Found { source, .. } => source.key(),
+            Self::Prune { source, .. } => source.key(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     Image,
@@ -883,7 +898,7 @@ impl Collection {
         items
     }
 
-    fn pick_one(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
+    pub fn pick_one(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
         let sources: Vec<&Source> = sources.iter().filter(|s| s.enabled()).collect();
         let is_eligible = |media: &&Media| !self.errored.contains(*media) && !old.contains(*media);
         let all_sequential = !sources.is_empty()
@@ -949,17 +964,6 @@ impl Collection {
         candidates.shuffle(&mut rand::rng());
 
         candidates.into_iter().next().cloned()
-    }
-
-    pub fn one_new(&mut self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
-        loop {
-            let media = self.pick_one(sources, old.clone(), current)?;
-            if media.path().is_file() {
-                return Some(media);
-            }
-            log::debug!("Removing missing media: {:?}", media.path());
-            self.remove_media(&media);
-        }
     }
 
     pub fn all_for_sources(&self, sources: &[Source]) -> BTreeSet<&Media> {
@@ -1403,41 +1407,6 @@ mod tests {
     }
 
     #[test]
-    fn one_new_skips_and_removes_missing_files() {
-        let dir = tempfile::tempdir().unwrap();
-        write_gif(&dir, "01.gif");
-        write_gif(&dir, "02.gif");
-        write_gif(&dir, "03.gif");
-
-        let mut source = Source::new_path(StrictPath::from(dir.path()));
-        source.set_order(SourceOrder::Sequential);
-
-        let mut collection = Collection::default();
-        for media in drain_scans(scan_source(source.clone())) {
-            collection.insert(source.clone(), media);
-        }
-
-        let m1 = Media::Image {
-            path: StrictPath::from(dir.path().join("01.gif")).normalized(),
-        };
-        let m2 = Media::Image {
-            path: StrictPath::from(dir.path().join("02.gif")).normalized(),
-        };
-        let m3 = Media::Image {
-            path: StrictPath::from(dir.path().join("03.gif")).normalized(),
-        };
-
-        std::fs::remove_file(dir.path().join("02.gif")).unwrap();
-
-        let sources = vec![source.clone()];
-        assert_eq!(
-            Some(m3.clone()),
-            collection.one_new(&sources, HashSet::from([&m1]), Some(&m1))
-        );
-        assert!(!collection.media_for_source(&source).contains(&m2));
-    }
-
-    #[test]
     fn random_glob_shuffles_results_and_matches_sequential() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..20 {
@@ -1872,5 +1841,51 @@ mod tests {
         placeholder.set_kind(SourceKind::Glob);
         assert!(!placeholder.enabled());
         assert!(!placeholder.fill_placeholders(&StrictPath::new("/tmp")).enabled());
+    }
+
+    #[test]
+    fn scan_source_key_uses_original_source_when_present() {
+        let glob = Source::new_glob("/media/*.png".to_string());
+        let file = Source::new_path(StrictPath::new("/media/01.png"));
+        let media = Media::Image {
+            path: StrictPath::new("/media/01.png"),
+        };
+
+        let plain = Scan::Source {
+            source: file.clone(),
+            original_source: None,
+            playlist: None,
+            context: RefreshContext::Launch,
+        };
+        assert_eq!(file.key(), plain.source_key());
+
+        let from_glob = Scan::Source {
+            source: file.clone(),
+            original_source: Some(glob.clone()),
+            playlist: None,
+            context: RefreshContext::Launch,
+        };
+        assert_eq!(glob.key(), from_glob.source_key());
+
+        let identify = Scan::Identify {
+            source: glob.clone(),
+            path: StrictPath::new("/media/01.png"),
+            context: RefreshContext::Launch,
+        };
+        assert_eq!(glob.key(), identify.source_key());
+
+        let found = Scan::Found {
+            source: glob.clone(),
+            media: media.clone(),
+            context: RefreshContext::Launch,
+        };
+        assert_eq!(glob.key(), found.source_key());
+
+        let prune = Scan::Prune {
+            source: glob.clone(),
+            missing: vec![media],
+            context: RefreshContext::Automatic,
+        };
+        assert_eq!(glob.key(), prune.source_key());
     }
 }

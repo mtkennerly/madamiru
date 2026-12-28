@@ -17,6 +17,7 @@
   * When the config file is invalid, the application now asks whether to initialize default settings or exit.
     Previously, it would automatically reset to default.
 * Fixed:
+  * The UI could freeze or become choppy while loading media or scanning large/network folders.
   * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
   * On Windows, RivaTuner Statistics Server (RTSS) no longer hooks into Madamiru to show its overlay by default.
   * On Windows, a console window no longer briefly flashes when the application starts.

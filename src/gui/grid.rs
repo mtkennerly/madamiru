@@ -40,12 +40,19 @@ pub enum Event {
 }
 
 #[derive(Debug, Clone)]
+pub struct PendingLoad {
+    pub load_id: player::LoadId,
+    pub media: Media,
+}
+
+#[derive(Debug, Clone)]
 pub enum Update {
     PauseChanged { category: player::Category, paused: bool },
     MuteChanged,
     RelativePositionChanged { category: player::Category, position: f64 },
     Step { category: player::Category, step: Step },
     PlayerClosed,
+    Load(PendingLoad),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -254,14 +261,14 @@ impl Grid {
         self.players.is_empty()
     }
 
-    pub fn tick(
-        &mut self,
-        elapsed: Duration,
-        collection: &mut media::Collection,
-        playback: &Playback,
-        custom_visualizers: &CustomVisualizers,
-    ) {
+    pub fn has_idle_players(&self) -> bool {
+        self.players.iter().any(Player::is_idle)
+    }
+
+    #[must_use]
+    pub fn tick(&mut self, elapsed: Duration, collection: &media::Collection, playback: &Playback) -> Vec<PendingLoad> {
         let playback = self.playback(playback);
+        let mut loads = Vec::new();
 
         let updates: Vec<_> = self
             .players
@@ -279,16 +286,15 @@ impl Grid {
                     player::Update::RelativePositionChanged(_) => {}
                     player::Update::Step { .. } => {}
                     player::Update::EndOfStream => {
-                        let media = collection.one_new(&self.sources, self.active_media(), self.players[index].media());
+                        let media =
+                            collection.pick_one(&self.sources, self.active_media(), self.players[index].media());
 
                         match media {
                             Some(media) => {
-                                if self.players[index]
-                                    .swap_media(&media, &playback, custom_visualizers)
-                                    .is_err()
-                                {
-                                    collection.mark_error(&media);
-                                }
+                                let load_id = player::next_load_id();
+                                let load_playback = playback.with_muted_maybe(self.players[index].is_muted());
+                                self.players[index].start_loading(media.clone(), load_id, &load_playback);
+                                loads.push(PendingLoad { load_id, media });
                             }
                             None => {
                                 self.players[index].restart();
@@ -301,6 +307,8 @@ impl Grid {
                 }
             }
         }
+
+        loads
     }
 
     #[cfg(feature = "audio")]
@@ -416,13 +424,13 @@ impl Grid {
             .collect()
     }
 
+    #[must_use]
     pub fn refresh(
         &mut self,
-        collection: &mut media::Collection,
+        collection: &media::Collection,
         playback: &Playback,
         context: media::RefreshContext,
-        custom_visualizers: &CustomVisualizers,
-    ) {
+    ) -> Vec<PendingLoad> {
         let playback = self.playback(playback);
         let mut active: HashSet<_> = self.active_media().into_iter().cloned().collect();
         let force = match context {
@@ -432,10 +440,12 @@ impl Grid {
             media::RefreshContext::Automatic => false,
             media::RefreshContext::Manual => true,
         };
+        let mut loads = Vec::new();
 
         for player in self.players.iter_mut() {
-            let old_media = player.media();
+            let old_media = player.media().cloned();
             let outdated = old_media
+                .as_ref()
                 .map(|old_media| collection.is_outdated(old_media, &self.sources))
                 .unwrap_or(true);
 
@@ -446,16 +456,20 @@ impl Grid {
             let refresh = force || outdated || player.is_error();
 
             if refresh {
-                if let Some(old_media) = old_media {
+                if let Some(old_media) = &old_media {
                     active.remove(old_media);
                 }
 
-                match collection.one_new(&self.sources, active.iter().collect(), old_media) {
+                match collection.pick_one(&self.sources, active.iter().collect(), old_media.as_ref()) {
                     Some(new_media) => {
-                        if player.swap_media(&new_media, &playback, custom_visualizers).is_err() {
-                            collection.mark_error(&new_media);
-                        }
-                        active.insert(new_media);
+                        let load_id = player::next_load_id();
+                        let load_playback = playback.with_muted_maybe(player.is_muted());
+                        player.start_loading(new_media.clone(), load_id, &load_playback);
+                        active.insert(new_media.clone());
+                        loads.push(PendingLoad {
+                            load_id,
+                            media: new_media,
+                        });
                     }
                     None => {
                         player.go_idle();
@@ -463,64 +477,92 @@ impl Grid {
                 }
             }
         }
+
+        loads
     }
 
-    pub fn add_player(
+    #[must_use]
+    pub fn finish_load(
         &mut self,
+        load_id: player::LoadId,
+        media: Media,
+        outcome: player::LoadOutcome,
         collection: &mut media::Collection,
         playback: &Playback,
         custom_visualizers: &CustomVisualizers,
-    ) -> Result<(), Error> {
+    ) -> Option<PendingLoad> {
+        let index = self.players.iter().position(|p| p.load_id() == Some(load_id))?;
         let playback = self.playback(playback);
 
-        let Some(media) = collection.one_new(&self.sources, self.active_media(), None) else {
+        match outcome {
+            player::LoadOutcome::Missing => {
+                collection.remove_media(&media);
+                let mut active: HashSet<_> = self.active_media().into_iter().cloned().collect();
+                active.remove(&media);
+
+                match collection.pick_one(&self.sources, active.iter().collect(), Some(&media)) {
+                    Some(next_media) => {
+                        let next_id = player::next_load_id();
+                        let load_playback = playback.with_muted_maybe(self.players[index].is_muted());
+                        self.players[index].start_loading(next_media.clone(), next_id, &load_playback);
+                        Some(PendingLoad {
+                            load_id: next_id,
+                            media: next_media,
+                        })
+                    }
+                    None => {
+                        self.players[index].go_idle();
+                        None
+                    }
+                }
+            }
+            player::LoadOutcome::Ready(prepared) => {
+                if self.players[index]
+                    .finish_loading(media.clone(), Ok(prepared), &playback, custom_visualizers)
+                    .is_err()
+                {
+                    collection.mark_error(&media);
+                }
+                None
+            }
+            player::LoadOutcome::Error(message) => {
+                let _ = self.players[index].finish_loading(media.clone(), Err(message), &playback, custom_visualizers);
+                collection.mark_error(&media);
+                None
+            }
+        }
+    }
+
+    pub fn add_player(&mut self, collection: &media::Collection, playback: &Playback) -> Result<PendingLoad, Error> {
+        let playback = self.playback(playback);
+
+        let Some(media) = collection.pick_one(&self.sources, self.active_media(), None) else {
             return Err(Error::NoMediaAvailable);
         };
 
-        let player = match Player::new(&media, &playback, custom_visualizers) {
-            Ok(player) => player,
-            Err(player) => {
-                collection.mark_error(&media);
-                player
-            }
-        };
+        let load_id = player::next_load_id();
+        let player = Player::loading(media.clone(), load_id, &playback);
         if let Some(slot) = self.players.iter_mut().find(|p| p.is_idle()) {
             *slot = player;
         } else {
             self.players.push(player);
         }
 
-        Ok(())
+        Ok(PendingLoad { load_id, media })
     }
 
-    pub fn add_player_with_media(
-        &mut self,
-        media: Media,
-        collection: &mut media::Collection,
-        playback: &Playback,
-        custom_visualizers: &CustomVisualizers,
-    ) -> bool {
-        if !media.path().is_file() {
-            collection.remove_media(&media);
-            return false;
-        }
-
+    #[must_use]
+    pub fn add_player_with_media(&mut self, media: Media, playback: &Playback) -> PendingLoad {
         let playback = self.playback(playback);
-
-        let player = match Player::new(&media, &playback, custom_visualizers) {
-            Ok(player) => player,
-            Err(player) => {
-                collection.mark_error(&media);
-                player
-            }
-        };
+        let load_id = player::next_load_id();
+        let player = Player::loading(media.clone(), load_id, &playback);
         if let Some(slot) = self.players.iter_mut().find(|p| p.is_idle()) {
             *slot = player;
         } else {
             self.players.push(player);
         }
 
-        true
+        PendingLoad { load_id, media }
     }
 
     pub fn player(&self, player_id: player::Id) -> Option<&Player> {
@@ -578,44 +620,44 @@ impl Grid {
                         }
                         player::Update::EndOfStream => {
                             let media =
-                                collection.one_new(&self.sources, active_media.iter().collect(), player.media());
+                                collection.pick_one(&self.sources, active_media.iter().collect(), player.media());
 
                             match media {
                                 Some(media) => {
-                                    if player.swap_media(&media, &playback, custom_visualizers).is_err() {
-                                        collection.mark_error(&media);
-                                    }
+                                    let load_id = player::next_load_id();
+                                    let load_playback = playback.with_muted_maybe(player.is_muted());
+                                    player.start_loading(media.clone(), load_id, &load_playback);
+                                    Some(Update::Load(PendingLoad { load_id, media }))
                                 }
                                 None => {
                                     player.restart();
+                                    None
                                 }
                             }
-
-                            None
                         }
                         player::Update::Refresh => {
                             let failed = player.is_error();
 
                             let media =
-                                collection.one_new(&self.sources, active_media.iter().collect(), player.media());
+                                collection.pick_one(&self.sources, active_media.iter().collect(), player.media());
 
                             match media {
                                 Some(media) => {
-                                    if player.swap_media(&media, &playback, custom_visualizers).is_err() {
-                                        collection.mark_error(&media);
-                                    }
+                                    let load_id = player::next_load_id();
+                                    let load_playback = playback.with_muted_maybe(player.is_muted());
+                                    player.start_loading(media.clone(), load_id, &load_playback);
+                                    Some(Update::Load(PendingLoad { load_id, media }))
                                 }
                                 None => {
                                     if failed {
                                         self.remove(player_id);
-                                        return Some(Update::PlayerClosed);
+                                        Some(Update::PlayerClosed)
                                     } else {
                                         player.restart();
+                                        None
                                     }
                                 }
                             }
-
-                            None
                         }
                         player::Update::Close => {
                             self.remove(player_id);
@@ -638,14 +680,16 @@ impl Grid {
         }
     }
 
+    #[must_use]
     pub fn update_all_players(
         &mut self,
         event: player::Event,
         collection: &mut media::Collection,
         playback: &Playback,
         custom_visualizers: &CustomVisualizers,
-    ) {
+    ) -> Vec<PendingLoad> {
         let playback = self.playback(playback).with_synchronized(false);
+        let mut loads = Vec::new();
 
         let player_ids: Vec<_> = self
             .players
@@ -655,7 +699,7 @@ impl Grid {
             .rev()
             .collect();
         for player_id in player_ids {
-            let _ = self.update(
+            if let Some(Update::Load(load)) = self.update(
                 Event::Player {
                     player_id,
                     event: event.clone(),
@@ -663,8 +707,12 @@ impl Grid {
                 collection,
                 &playback,
                 custom_visualizers,
-            );
+            ) {
+                loads.push(load);
+            }
         }
+
+        loads
     }
 
     pub fn synchronize_players(
@@ -931,12 +979,22 @@ mod tests {
 
         let playback = Playback::default();
         let custom_visualizers = CustomVisualizers::default();
-        grid.refresh(
-            &mut collection,
-            &playback,
-            media::RefreshContext::Launch,
-            &custom_visualizers,
-        );
+        let loads = grid.refresh(&collection, &playback, media::RefreshContext::Launch);
+        assert_eq!(2, loads.len());
+        for load in loads {
+            let outcome = player::prepare_media(&load.media);
+            assert!(
+                grid.finish_load(
+                    load.load_id,
+                    load.media,
+                    outcome,
+                    &mut collection,
+                    &playback,
+                    &custom_visualizers,
+                )
+                .is_none()
+            );
+        }
 
         // 5 total slots preserved, but only the 2 active players are exposed as visible IDs.
         assert_eq!(5, grid.total_players());
@@ -955,5 +1013,79 @@ mod tests {
         assert!(matches!(update, Some(Update::PlayerClosed)));
         assert_eq!(1, grid.total_players());
         assert_eq!(vec![player::Id(0)], grid.player_ids());
+    }
+
+    #[test]
+    fn finish_load_ignores_stale_load_ids_and_retries_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("01-missing.svg");
+        let existing = dir.path().join("02-ok.svg");
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        std::fs::write(&existing, svg).unwrap();
+
+        let mut source = media::Source::new_path(StrictPath::from(dir.path()));
+        source.set_order(media::SourceOrder::Sequential);
+        let settings = Settings::default().with_source(source.clone());
+        let mut grid = Grid::new_with_players(&settings, 1);
+
+        let missing_media = Media::Svg {
+            path: StrictPath::from(missing.as_path()).normalized(),
+        };
+        let existing_media = Media::Svg {
+            path: StrictPath::from(existing.as_path()).normalized(),
+        };
+
+        let mut collection = media::Collection::default();
+        collection.insert(source.clone(), missing_media.clone());
+        collection.insert(source, existing_media.clone());
+
+        let playback = Playback::default();
+        let custom_visualizers = CustomVisualizers::default();
+        let loads = grid.refresh(&collection, &playback, media::RefreshContext::Launch);
+        assert_eq!(1, loads.len());
+        assert_eq!(missing_media, loads[0].media);
+
+        // Stale load_id is ignored without disturbing the slot.
+        assert!(
+            grid.finish_load(
+                loads[0].load_id + 999,
+                missing_media.clone(),
+                player::LoadOutcome::Error("stale".to_string()),
+                &mut collection,
+                &playback,
+                &custom_visualizers,
+            )
+            .is_none()
+        );
+        assert_eq!(Some(loads[0].load_id), grid.players[0].load_id());
+
+        // Missing file removes it from collection and queues the next file.
+        let outcome = player::prepare_media(&loads[0].media);
+        assert!(matches!(outcome, player::LoadOutcome::Missing));
+        let retry = grid
+            .finish_load(
+                loads[0].load_id,
+                loads[0].media.clone(),
+                outcome,
+                &mut collection,
+                &playback,
+                &custom_visualizers,
+            )
+            .expect("should retry with next file");
+        assert_eq!(existing_media, retry.media);
+
+        let outcome = player::prepare_media(&retry.media);
+        assert!(
+            grid.finish_load(
+                retry.load_id,
+                retry.media,
+                outcome,
+                &mut collection,
+                &playback,
+                &custom_visualizers,
+            )
+            .is_none()
+        );
+        assert_eq!(Some(&existing_media), grid.players[0].media());
     }
 }
