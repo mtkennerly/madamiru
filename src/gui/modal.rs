@@ -17,8 +17,8 @@ use crate::{
         shortcuts::{Shortcut, TextHistory},
         style,
         widget::{
-            AlignedRows, Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, number_input, pick_list,
-            text, tri_checkbox,
+            AlignedRows, Checkbox, Column, Container, Element, Row, Scrollable, Space, Stack, checkbox, number_input,
+            pick_list, text, tri_checkbox,
         },
     },
     lang::{self, Language},
@@ -118,6 +118,10 @@ pub enum Event {
     EditedSourceKind {
         index: usize,
         kind: media::SourceKind,
+    },
+    EditedSourceEnabled {
+        index: usize,
+        enabled: bool,
     },
     EditedSourceRecursive {
         index: usize,
@@ -687,6 +691,13 @@ impl Modal {
                                 .spacing(4)
                                 .align_y(alignment::Vertical::Center)
                                 .push(
+                                    Checkbox::new(source.enabled())
+                                        .on_toggle(move |enabled| Message::Modal {
+                                            event: Event::EditedSourceEnabled { index, enabled },
+                                        })
+                                        .size(20),
+                                )
+                                .push(
                                     button::move_up(
                                         |action| Message::Modal {
                                             event: Event::EditedSource { action },
@@ -1193,6 +1204,12 @@ impl Modal {
                     }
                     None
                 }
+                Event::EditedSourceEnabled { index, enabled } => {
+                    if let Some(source) = settings.sources.get_mut(index) {
+                        source.set_enabled(enabled);
+                    }
+                    None
+                }
                 Event::EditedSourceRecursive { index, recursive } => {
                     if let Some(source) = settings.sources.get_mut(index) {
                         source.set_recursive(recursive);
@@ -1484,6 +1501,10 @@ mod tests {
             index: 5,
             recursive: true,
         });
+        let _ = modal.update(Event::EditedSourceEnabled {
+            index: 5,
+            enabled: false,
+        });
         let _ = modal.update(Event::EditedSourceFilter {
             index: 5,
             filter: media::SourceFilter {
@@ -1615,6 +1636,11 @@ mod tests {
         let mut rec_no_image = no_image.clone();
         rec_no_image.set_recursive(true);
         assert!(source_has_indicator(&rec_no_image, Some(unanimous)));
+
+        // Enabled/disabled is shown directly on the row, so it does not trigger the tune indicator.
+        let mut disabled_no_image = no_image.clone();
+        disabled_no_image.set_enabled(false);
+        assert!(!source_has_indicator(&disabled_no_image, Some(unanimous)));
 
         // Multiple sources with mixed filter: only the restricted source gets a dot.
         let mixed = grid::Settings {

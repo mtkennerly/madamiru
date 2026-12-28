@@ -125,6 +125,11 @@ pub enum SourceKey {
 pub enum Source {
     Path {
         path: StrictPath,
+        #[serde(
+            default = "crate::prelude::default_true",
+            skip_serializing_if = "crate::prelude::is_true"
+        )]
+        enabled: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         recursive: bool,
         #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
@@ -134,6 +139,11 @@ pub enum Source {
     },
     Glob {
         pattern: String,
+        #[serde(
+            default = "crate::prelude::default_true",
+            skip_serializing_if = "crate::prelude::is_true"
+        )]
+        enabled: bool,
         #[serde(default, skip_serializing_if = "SourceOrder::is_default")]
         order: SourceOrder,
         #[serde(default, skip_serializing_if = "SourceFilter::is_default")]
@@ -145,6 +155,7 @@ impl Source {
     pub fn new_path(path: StrictPath) -> Self {
         Self::Path {
             path,
+            enabled: true,
             recursive: false,
             order: SourceOrder::default(),
             filter: SourceFilter::default(),
@@ -154,6 +165,7 @@ impl Source {
     pub fn new_glob(pattern: String) -> Self {
         Self::Glob {
             pattern,
+            enabled: true,
             order: SourceOrder::default(),
             filter: SourceFilter::default(),
         }
@@ -166,6 +178,20 @@ impl Source {
                 recursive: *recursive,
             },
             Self::Glob { pattern, .. } => SourceKey::Glob(pattern.clone()),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        match self {
+            Self::Path { enabled, .. } | Self::Glob { enabled, .. } => *enabled,
+        }
+    }
+
+    pub fn set_enabled(&mut self, value: bool) {
+        match self {
+            Self::Path { enabled, .. } | Self::Glob { enabled, .. } => {
+                *enabled = value;
+            }
         }
     }
 
@@ -219,6 +245,7 @@ impl Source {
 
     pub fn set_kind(&mut self, kind: SourceKind) {
         let raw = self.raw().to_string();
+        let enabled = self.enabled();
         let order = self.order();
         let filter = self.filter();
 
@@ -226,6 +253,7 @@ impl Source {
             SourceKind::Path => {
                 *self = Self::Path {
                     path: StrictPath::new(raw),
+                    enabled,
                     recursive: false,
                     order,
                     filter,
@@ -234,6 +262,7 @@ impl Source {
             SourceKind::Glob => {
                 *self = Self::Glob {
                     pattern: raw,
+                    enabled,
                     order,
                     filter,
                 };
@@ -277,20 +306,28 @@ impl Source {
         match self {
             Self::Path {
                 path,
+                enabled,
                 recursive,
                 order,
                 filter,
             } => Self::Path {
                 path: fill_placeholders_in_path(path, Some(playlist)),
+                enabled: *enabled,
                 recursive: *recursive,
                 order: *order,
                 filter: *filter,
             },
-            Self::Glob { pattern, order, filter } => Self::Glob {
+            Self::Glob {
+                pattern,
+                enabled,
+                order,
+                filter,
+            } => Self::Glob {
                 pattern: match pattern.strip_prefix(placeholder::PLAYLIST) {
                     Some(suffix) => format!("{}{}", playlist.render(), suffix),
                     None => pattern.clone(),
                 },
+                enabled: *enabled,
                 order: *order,
                 filter: *filter,
             },
@@ -306,6 +343,7 @@ impl Default for Source {
     fn default() -> Self {
         Self::Path {
             path: Default::default(),
+            enabled: true,
             recursive: false,
             order: SourceOrder::default(),
             filter: SourceFilter::default(),
@@ -632,7 +670,7 @@ impl Collection {
     }
 
     pub fn prune(&mut self, sources: &[Source]) {
-        let keys: HashSet<_> = sources.iter().map(Source::key).collect();
+        let keys: HashSet<_> = sources.iter().filter(|s| s.enabled()).map(Source::key).collect();
         self.media.retain(|k, _| keys.contains(k));
         self.prune_errored();
     }
@@ -685,7 +723,7 @@ impl Collection {
 
         sources
             .iter()
-            .filter(|source| source.filter().allows(media))
+            .filter(|source| source.enabled() && source.filter().allows(media))
             .filter_map(|source| self.media.get(&source.key()))
             .all(|known| !known.contains(media))
     }
@@ -846,6 +884,7 @@ impl Collection {
     }
 
     fn pick_one(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
+        let sources: Vec<&Source> = sources.iter().filter(|s| s.enabled()).collect();
         let is_eligible = |media: &&Media| !self.errored.contains(*media) && !old.contains(*media);
         let all_sequential = !sources.is_empty()
             && sources.iter().all(|s| match s.order() {
@@ -882,7 +921,7 @@ impl Collection {
         }
 
         if all_sequential {
-            for source in sources {
+            for source in &sources {
                 if let Some(first) = self.ordered_media(source).into_iter().find(|m| is_eligible(m)) {
                     return Some(first.clone());
                 }
@@ -891,7 +930,7 @@ impl Collection {
         }
 
         let mut candidates: Vec<&Media> = Vec::new();
-        for source in sources {
+        for source in &sources {
             match source.order() {
                 SourceOrder::Random => {
                     if let Some(media) = self.media.get(&source.key()) {
@@ -926,6 +965,7 @@ impl Collection {
     pub fn all_for_sources(&self, sources: &[Source]) -> BTreeSet<&Media> {
         sources
             .iter()
+            .filter(|source| source.enabled())
             .filter_map(|source| {
                 let filter = source.filter();
                 self.media
@@ -1796,5 +1836,41 @@ mod tests {
             ],
             raw
         );
+    }
+
+    #[test]
+    fn disabled_source_is_excluded_from_playback_and_preserved_across_changes() {
+        let path_a = StrictPath::new("/a");
+        let path_b = StrictPath::new("/b");
+        let img_a = Media::Image {
+            path: StrictPath::new("/a/1.png"),
+        };
+        let img_b = Media::Image {
+            path: StrictPath::new("/b/1.png"),
+        };
+
+        let mut source_a = Source::new_path(path_a);
+        let mut source_b = Source::new_path(path_b);
+        source_b.set_order(SourceOrder::Sequential);
+
+        let mut collection = Collection::default();
+        collection.insert(source_a.clone(), img_a.clone());
+        collection.insert(source_b.clone(), img_b.clone());
+
+        source_a.set_enabled(false);
+        let sources = vec![source_a.clone(), source_b];
+
+        assert_eq!(Some(img_b.clone()), collection.pick_one(&sources, HashSet::new(), None));
+        assert_eq!(BTreeSet::from([&img_b]), collection.all_for_sources(&sources));
+        assert!(collection.is_outdated(&img_a, &sources));
+        assert!(!collection.is_outdated(&img_b, &sources));
+
+        // Disabled state is preserved across kind and placeholder updates.
+        let mut placeholder = Source::new_path(StrictPath::new(format!("{}/foo", placeholder::PLAYLIST)));
+        placeholder.set_enabled(false);
+        assert!(!placeholder.fill_placeholders(&StrictPath::new("/tmp")).enabled());
+        placeholder.set_kind(SourceKind::Glob);
+        assert!(!placeholder.enabled());
+        assert!(!placeholder.fill_placeholders(&StrictPath::new("/tmp")).enabled());
     }
 }

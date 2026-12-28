@@ -366,7 +366,7 @@ impl Grid {
 
     #[must_use]
     pub fn set_settings(&mut self, settings: Settings) -> Change {
-        if self.players.is_empty() && settings.sources.iter().any(|x| !x.is_empty()) {
+        if self.players.is_empty() && settings.sources.iter().any(|x| !x.is_empty() && x.enabled()) {
             self.players.push(Player::default());
         }
 
@@ -845,7 +845,7 @@ impl Grid {
                     .on_press(Message::Pane {
                         event: PaneEvent::AddPlayer { grid_id },
                     })
-                    .enabled(!self.sources.is_empty())
+                    .enabled(self.sources.iter().any(|source| source.enabled()))
                     .obscured(obscured)
                     .tooltip(lang::action::add_player()),
             )

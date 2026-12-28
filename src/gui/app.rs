@@ -413,6 +413,7 @@ impl App {
         self.grids
             .iter()
             .flat_map(|(_grid_id, grid)| grid.sources())
+            .filter(|source| source.enabled())
             .unique()
             .cloned()
             .collect()
@@ -425,6 +426,7 @@ impl App {
         collection: Option<&media::Collection>,
     ) -> Task<Message> {
         log::info!("Finding media ({context:?})");
+        let sources: Vec<_> = sources.into_iter().filter(|source| source.enabled()).collect();
         let mut tasks = vec![];
 
         for source in media::order_sources_for_scan(sources) {

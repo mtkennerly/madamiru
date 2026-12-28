@@ -131,6 +131,14 @@ pub fn timestamp_hhmmss(mut seconds: u64) -> String {
     format!("{hours:02}:{minutes:02}:{seconds:02}")
 }
 
+pub fn default_true() -> bool {
+    true
+}
+
+pub fn is_true(value: &bool) -> bool {
+    *value
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Same,

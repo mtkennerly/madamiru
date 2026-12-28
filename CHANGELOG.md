@@ -3,6 +3,7 @@
 * Added:
   * You can now disable audio, video, and/or images per source in a playlist.
     On the CLI, you can pass `--media audio` to enable only that media type.
+  * You can now temporarily disable individual sources in a playlist.
   * You can now enable subfolder recursion for plain path sources.
     On the CLI, you can pass `--recursive` to enable this.
   * CLI: You can now pass `--players <COUNT>` to open multiple players on launch.

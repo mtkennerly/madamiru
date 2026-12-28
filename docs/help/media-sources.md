@@ -22,7 +22,8 @@ Tips:
 * Each source can be set to random (default) or sequential playback order using the toggle button
   next to the source. Sequential sources play media in path/name order.
 <!--
-* Each source has an options button next to it to expand settings for that source,
+* Each source has a checkbox to temporarily enable or disable it,
+  and an options button to expand settings for that source,
   including random/sequential playback order, enabling or disabling audio, video, and images individually,
   and including subfolders for path sources.
 -->
