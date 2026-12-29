@@ -1021,19 +1021,24 @@ mod tests {
         let missing = dir.path().join("01-missing.svg");
         let existing = dir.path().join("02-ok.svg");
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        // Write `missing` before normalizing so both paths canonicalize to the
+        // same temp-dir prefix (e.g., Windows 8.3 short paths like `RUNNER~1`
+        // vs. `runneradmin`, or macOS `/var` vs. `/private/var`), then delete it
+        // to simulate a file disappearing after scan.
+        std::fs::write(&missing, svg).unwrap();
         std::fs::write(&existing, svg).unwrap();
-
-        let mut source = media::Source::new_path(StrictPath::from(dir.path()));
-        source.set_order(media::SourceOrder::Sequential);
-        let settings = Settings::default().with_source(source.clone());
-        let mut grid = Grid::new_with_players(&settings, 1);
-
         let missing_media = Media::Svg {
             path: StrictPath::from(missing.as_path()).normalized(),
         };
         let existing_media = Media::Svg {
             path: StrictPath::from(existing.as_path()).normalized(),
         };
+        std::fs::remove_file(&missing).unwrap();
+
+        let mut source = media::Source::new_path(StrictPath::from(dir.path()));
+        source.set_order(media::SourceOrder::Sequential);
+        let settings = Settings::default().with_source(source.clone());
+        let mut grid = Grid::new_with_players(&settings, 1);
 
         let mut collection = media::Collection::default();
         collection.insert(source.clone(), missing_media.clone());
