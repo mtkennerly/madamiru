@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
 };
 
 use itertools::Itertools;
@@ -413,6 +413,11 @@ pub enum Scan {
         path: StrictPath,
         context: RefreshContext,
     },
+    IdentifySequential {
+        source: Source,
+        paths: VecDeque<StrictPath>,
+        context: RefreshContext,
+    },
     Found {
         source: Source,
         media: Media,
@@ -434,6 +439,7 @@ impl Scan {
                 ..
             } => original_source.as_ref().unwrap_or(source).key(),
             Self::Identify { source, .. } => source.key(),
+            Self::IdentifySequential { source, .. } => source.key(),
             Self::Found { source, .. } => source.key(),
             Self::Prune { source, .. } => source.key(),
         }
@@ -784,40 +790,17 @@ impl Collection {
                                     vec![]
                                 }
                             };
-                            let mut inline_budget = match original_source.order() {
+                            let sequential = match original_source.order() {
                                 SourceOrder::Random => {
                                     files.shuffle(&mut rand::rng());
-                                    MAX_INLINE_IDENTIFY
+                                    false
                                 }
                                 SourceOrder::Sequential => {
                                     files.sort_by(natural_cmp_path);
-                                    usize::MAX
+                                    true
                                 }
                             };
-                            let mut scans = Vec::with_capacity(files.len());
-                            for file in files {
-                                log::debug!("Found file from directory: {file:?} <- {path:?}");
-                                if inline_budget > 0 {
-                                    inline_budget -= 1;
-                                    if let Some(media) = Media::identify(&file) {
-                                        if original_source.filter().allows(&media) {
-                                            inline_budget = 0;
-                                        }
-                                        scans.push(Scan::Found {
-                                            media,
-                                            source: original_source.clone(),
-                                            context,
-                                        });
-                                    }
-                                    continue;
-                                }
-                                scans.push(Scan::Identify {
-                                    path: file,
-                                    source: original_source.clone(),
-                                    context,
-                                });
-                            }
-                            scans
+                            identify_directory_files(files.into(), original_source, context, sequential)
                         } else if path.is_symlink() {
                             // Valid symlinks to files or directories are already handled above since
                             // `is_file`/`is_dir` follow symlinks; anything reaching here is broken or unsupported.
@@ -857,6 +840,9 @@ impl Collection {
                 Some(media) => vec![Scan::Found { media, source, context }],
                 None => vec![],
             },
+            Scan::IdentifySequential { source, paths, context } => {
+                identify_directory_files(paths, source, context, true)
+            }
             Scan::Found { media, source, context } => vec![Scan::Found { media, source, context }],
             Scan::Prune {
                 source,
@@ -989,6 +975,49 @@ impl Collection {
             .unique()
             .collect()
     }
+}
+
+fn identify_directory_files(
+    mut paths: VecDeque<StrictPath>,
+    source: Source,
+    context: RefreshContext,
+    sequential: bool,
+) -> Vec<Scan> {
+    let mut scans = Vec::new();
+    let mut found_allowed = false;
+
+    for _ in 0..MAX_INLINE_IDENTIFY {
+        let Some(file) = paths.pop_front() else {
+            break;
+        };
+        if let Some(media) = Media::identify(&file) {
+            if source.filter().allows(&media) {
+                found_allowed = true;
+            }
+            scans.push(Scan::Found {
+                media,
+                source: source.clone(),
+                context,
+            });
+            if found_allowed {
+                break;
+            }
+        }
+    }
+
+    if !paths.is_empty() {
+        if sequential && !found_allowed {
+            scans.push(Scan::IdentifySequential { source, paths, context });
+        } else {
+            scans.extend(paths.into_iter().map(|path| Scan::Identify {
+                path,
+                source: source.clone(),
+                context,
+            }));
+        }
+    }
+
+    scans
 }
 
 /// Case-insensitive natural comparison for paths, comparing path components
@@ -1981,6 +2010,13 @@ mod tests {
         };
         assert_eq!(glob.key(), identify.source_key());
 
+        let identify_seq = Scan::IdentifySequential {
+            source: glob.clone(),
+            paths: VecDeque::from([StrictPath::new("/media/01.png")]),
+            context: RefreshContext::Launch,
+        };
+        assert_eq!(glob.key(), identify_seq.source_key());
+
         let found = Scan::Found {
             source: glob.clone(),
             media: media.clone(),
@@ -2026,5 +2062,36 @@ mod tests {
             1,
             drain_scans(scan_source(Source::new_path(StrictPath::from(dir_link.as_path())))).len()
         );
+    }
+
+    #[test]
+    fn sequential_directory_chunks_inline_identification_without_losing_first_match() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..(MAX_INLINE_IDENTIFY + 4) {
+            write_file(&dir, &format!("{i:02}_note.txt"), b"not media");
+        }
+        write_gif(&dir, "90_first.gif");
+        write_gif(&dir, "91_second.gif");
+
+        let mut source = Source::new_path(StrictPath::from(dir.path()));
+        source.set_order(SourceOrder::Sequential);
+
+        // First scan step stops after MAX_INLINE_IDENTIFY non-media files and yields one continuation.
+        let first_step = scan_source(source);
+        assert_eq!(1, first_step.len());
+        let next = match first_step.into_iter().next() {
+            Some(scan @ Scan::IdentifySequential { .. }) => scan,
+            other => panic!("expected Scan::IdentifySequential, got {other:?}"),
+        };
+
+        // Second step finds the first media item in order and queues the remaining file for identification.
+        let second_step = Collection::find(next);
+        match second_step.first() {
+            Some(Scan::Found { media, .. }) => {
+                assert_eq!(Some("90_first.gif".to_string()), media.path().leaf());
+            }
+            other => panic!("expected first scan to be Scan::Found, got {other:?}"),
+        }
+        assert_eq!(2, drain_scans(second_step).len());
     }
 }

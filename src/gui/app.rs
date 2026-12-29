@@ -1277,7 +1277,7 @@ impl App {
                                 refresh_context = Some(context);
                             }
                         }
-                        scan @ media::Scan::Identify { .. } => {
+                        scan @ (media::Scan::Identify { .. } | media::Scan::IdentifySequential { .. }) => {
                             identify_scans.push(scan);
                         }
                         scan @ media::Scan::Source { .. } => {
