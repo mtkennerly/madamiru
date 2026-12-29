@@ -24,6 +24,7 @@ pub struct AlignedRows<'a, Message, Theme = crate::gui::style::Theme, Renderer =
     col_spacing: f32,
     row_spacing: f32,
     padding: Padding,
+    min_label_width: f32,
     max_label_width: Option<f32>,
 }
 
@@ -41,6 +42,7 @@ impl<'a, Message, Theme, Renderer> AlignedRows<'a, Message, Theme, Renderer> {
             col_spacing: 0.0,
             row_spacing: 0.0,
             padding: Padding::ZERO,
+            min_label_width: 0.0,
             max_label_width: None,
         }
     }
@@ -57,6 +59,11 @@ impl<'a, Message, Theme, Renderer> AlignedRows<'a, Message, Theme, Renderer> {
 
     pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
         self.padding = padding.into();
+        self
+    }
+
+    pub fn min_label_width(mut self, width: f32) -> Self {
+        self.min_label_width = width.max(0.0);
         self
     }
 
@@ -107,8 +114,16 @@ where
 
         let mut nodes: Vec<Option<Node>> = vec![None; self.children.len()];
 
-        // Pass 1: Measure controls first so they always get their natural width.
-        let control_limits = Limits::new(Size::ZERO, Size::new(max_size.width, f32::INFINITY));
+        // Pass 1: Measure controls first so they get their natural width while still
+        // reserving at least `min_label_width` (when configured) so wrapping controls
+        // wrap instead of crushing the label column on narrow viewports.
+        let min_label = self.min_label_width.min(self.max_label_width.unwrap_or(f32::INFINITY));
+        let max_control_avail = if max_size.width.is_finite() && min_label > 0.0 {
+            (max_size.width - min_label.min(max_size.width * 0.5) - self.col_spacing).max(0.0)
+        } else {
+            max_size.width
+        };
+        let control_limits = Limits::new(Size::ZERO, Size::new(max_control_avail, f32::INFINITY));
         let mut max_control_width: f32 = 0.0;
         let mut has_controls = false;
 
@@ -370,5 +385,29 @@ mod tests {
         assert_eq!(Point::new(0.0, 95.0), children[3].bounds().position());
         assert_eq!(Point::new(210.0, 90.0), children[4].bounds().position());
         assert_eq!(Size::new(90.0, 30.0), children[4].size());
+    }
+
+    #[test]
+    fn min_label_width_makes_wrapping_controls_wrap_instead_of_crushing_labels() {
+        let mut widget: AlignedRows<'_, (), (), ()> = AlignedRows::new()
+            .col_spacing(10.0)
+            .row_spacing(10.0)
+            .min_label_width(80.0)
+            .max_label_width(350.0)
+            .push(
+                FixedWidget::wrapping(70.0, 20.0),
+                Some(FixedWidget::wrapping(280.0, 25.0)),
+            );
+
+        let mut tree = Tree::new(&widget as &dyn Widget<_, _, _>);
+        let node = widget.layout(&mut tree, &(), &Limits::new(Size::ZERO, Size::new(300.0, 500.0)));
+
+        // Available width 300 reserves 80px for labels + 10px spacing => 210px for controls.
+        // The 280px wrapping control wraps to 2 lines (210x50), leaving the 70px label unwrapped.
+        let children = node.children();
+        assert_eq!(Size::new(70.0, 20.0), children[0].size());
+        assert_eq!(Point::new(0.0, 15.0), children[0].bounds().position());
+        assert_eq!(Size::new(210.0, 50.0), children[1].size());
+        assert_eq!(Point::new(80.0, 0.0), children[1].bounds().position());
     }
 }

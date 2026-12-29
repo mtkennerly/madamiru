@@ -47,6 +47,7 @@ fn aligned_rows<'a>(rows: Vec<(Element<'a>, Option<Element<'a>>)>) -> AlignedRow
     let mut aligned = AlignedRows::new()
         .col_spacing(10.0)
         .row_spacing(10.0)
+        .min_label_width(80.0)
         .max_label_width(350.0);
 
     for (label, control) in rows {
@@ -359,7 +360,7 @@ impl Modal {
 
                 let mut vis_rows = vec![(
                     text(lang::field(&lang::thing::mode())).into(),
-                    Some(mode_controls.into()),
+                    Some(mode_controls.wrap().vertical_spacing(8).into()),
                 )];
                 if vis_mode != VisualizerMode::Off {
                     vis_rows.push((
@@ -956,7 +957,7 @@ impl Modal {
 
                 let mut rows = vec![(
                     text(lang::field(&lang::thing::mode())).into(),
-                    Some(mode_controls.into()),
+                    Some(mode_controls.wrap().vertical_spacing(8).into()),
                 )];
 
                 if effective_mode != VisualizerMode::Off {
