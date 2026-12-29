@@ -31,6 +31,7 @@
   * Improved spacing within menus.
   * Modals now resize more smoothly and don't touch the window edges.
   * Audio visualizer overrides set on a player were forgotten when switching through non-audio media (e.g., audio to video and back to audio).
+  * Refreshing no longer has a chance of picking the same media twice in a row.
 
 ## v0.7.0 (2026-12-04)
 

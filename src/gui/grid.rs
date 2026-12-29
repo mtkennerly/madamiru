@@ -1,4 +1,7 @@
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use iced::{
     Length, alignment, padding,
@@ -432,7 +435,10 @@ impl Grid {
         context: media::RefreshContext,
     ) -> Vec<PendingLoad> {
         let playback = self.playback(playback);
-        let mut active: HashSet<_> = self.active_media().into_iter().cloned().collect();
+        let mut active: HashMap<Media, usize> = HashMap::new();
+        for media in self.players.iter().filter_map(|p| p.media()) {
+            *active.entry(media.clone()).or_default() += 1;
+        }
         let force = match context {
             media::RefreshContext::Launch => false,
             media::RefreshContext::Edit => false,
@@ -456,16 +462,21 @@ impl Grid {
             let refresh = force || outdated || player.is_error();
 
             if refresh {
-                if let Some(old_media) = &old_media {
-                    active.remove(old_media);
+                if let Some(old_media) = &old_media
+                    && let Some(count) = active.get_mut(old_media)
+                {
+                    *count -= 1;
+                    if *count == 0 {
+                        active.remove(old_media);
+                    }
                 }
 
-                match collection.pick_one(&self.sources, active.iter().collect(), old_media.as_ref()) {
+                match collection.pick_one(&self.sources, active.keys().collect(), old_media.as_ref()) {
                     Some(new_media) => {
                         let load_id = player::next_load_id();
                         let load_playback = playback.with_muted_maybe(player.is_muted());
                         player.start_loading(new_media.clone(), load_id, &load_playback);
-                        active.insert(new_media.clone());
+                        *active.entry(new_media.clone()).or_default() += 1;
                         loads.push(PendingLoad {
                             load_id,
                             media: new_media,
@@ -1092,5 +1103,72 @@ mod tests {
             .is_none()
         );
         assert_eq!(Some(&existing_media), grid.players[0].media());
+    }
+
+    #[test]
+    fn manual_refresh_avoids_repeating_media_in_same_player_unless_only_option() {
+        let s1 = media::Source::new_path(StrictPath::new("/media/01.svg"));
+        let s2 = media::Source::new_path(StrictPath::new("/media/02.svg"));
+        let s3 = media::Source::new_path(StrictPath::new("/media/03.svg"));
+        let m1 = Media::Svg {
+            path: StrictPath::new("/media/01.svg"),
+        };
+        let m2 = Media::Svg {
+            path: StrictPath::new("/media/02.svg"),
+        };
+        let m3 = Media::Svg {
+            path: StrictPath::new("/media/03.svg"),
+        };
+
+        let playback = Playback::default();
+
+        // 1 player with 2 single-file sources: every manual refresh alternates instead of repeating.
+        let mut collection = media::Collection::default();
+        collection.insert(s1.clone(), m1.clone());
+        collection.insert(s2.clone(), m2.clone());
+
+        let settings = Settings::default().with_sources(vec![s1.clone(), s2.clone()]);
+        let mut grid = Grid::new_with_players(&settings, 1);
+
+        let initial = grid.refresh(&collection, &playback, media::RefreshContext::Launch);
+        assert_eq!(1, initial.len());
+        let mut prev = initial[0].media.clone();
+
+        for _ in 0..20 {
+            let loads = grid.refresh(&collection, &playback, media::RefreshContext::Manual);
+            assert_eq!(1, loads.len());
+            assert_ne!(prev, loads[0].media);
+            prev = loads[0].media.clone();
+        }
+
+        // 1 player with 1 single-file source: manual refresh keeps the only option instead of going idle.
+        let single_settings = Settings::default().with_source(s1.clone());
+        let mut single_grid = Grid::new_with_players(&single_settings, 1);
+        let initial = single_grid.refresh(&collection, &playback, media::RefreshContext::Launch);
+        assert_eq!(
+            vec![m1.clone()],
+            initial.into_iter().map(|l| l.media).collect::<Vec<_>>()
+        );
+        let loads = single_grid.refresh(&collection, &playback, media::RefreshContext::Manual);
+        assert_eq!(vec![m1.clone()], loads.into_iter().map(|l| l.media).collect::<Vec<_>>());
+        assert_eq!(Some(&m1), single_grid.players[0].media());
+
+        // 2 players with 3 single-file sources: neither player repeats its previous media or duplicates the other.
+        collection.insert(s3.clone(), m3.clone());
+        let three_settings = Settings::default().with_sources(vec![s1, s2, s3]);
+        let mut two_player_grid = Grid::new_with_players(&three_settings, 2);
+        let initial = two_player_grid.refresh(&collection, &playback, media::RefreshContext::Launch);
+        assert_eq!(2, initial.len());
+        let mut prev_pair = [initial[0].media.clone(), initial[1].media.clone()];
+        assert_ne!(prev_pair[0], prev_pair[1]);
+
+        for _ in 0..20 {
+            let loads = two_player_grid.refresh(&collection, &playback, media::RefreshContext::Manual);
+            assert_eq!(2, loads.len());
+            assert_ne!(prev_pair[0], loads[0].media);
+            assert_ne!(prev_pair[1], loads[1].media);
+            assert_ne!(loads[0].media, loads[1].media);
+            prev_pair = [loads[0].media.clone(), loads[1].media.clone()];
+        }
     }
 }

@@ -900,7 +900,26 @@ impl Collection {
 
     pub fn pick_one(&self, sources: &[Source], old: HashSet<&Media>, current: Option<&Media>) -> Option<Media> {
         let sources: Vec<&Source> = sources.iter().filter(|s| s.enabled()).collect();
-        let is_eligible = |media: &&Media| !self.errored.contains(*media) && !old.contains(*media);
+
+        if current.is_some_and(|media| !old.contains(media))
+            && let Some(picked) = self.pick_one_excluding(&sources, &old, current, true)
+        {
+            return Some(picked);
+        }
+
+        self.pick_one_excluding(&sources, &old, current, false)
+    }
+
+    fn pick_one_excluding(
+        &self,
+        sources: &[&Source],
+        old: &HashSet<&Media>,
+        current: Option<&Media>,
+        avoid_current: bool,
+    ) -> Option<Media> {
+        let is_eligible = |media: &&Media| {
+            !self.errored.contains(*media) && !old.contains(*media) && (!avoid_current || current != Some(*media))
+        };
         let all_sequential = !sources.is_empty()
             && sources.iter().all(|s| match s.order() {
                 SourceOrder::Random => false,
@@ -936,7 +955,7 @@ impl Collection {
         }
 
         if all_sequential {
-            for source in &sources {
+            for source in sources {
                 if let Some(first) = self.ordered_media(source).into_iter().find(|m| is_eligible(m)) {
                     return Some(first.clone());
                 }
@@ -945,7 +964,7 @@ impl Collection {
         }
 
         let mut candidates: Vec<&Media> = Vec::new();
-        for source in &sources {
+        for source in sources {
             match source.order() {
                 SourceOrder::Random => {
                     if let Some(media) = self.media.get(&source.key()) {
@@ -1260,6 +1279,100 @@ mod tests {
             Some(a2.clone()),
             collection.pick_one(&sources, HashSet::from([&a1]), Some(&a1))
         );
+    }
+
+    #[test]
+    fn random_pick_avoids_current_when_other_media_is_available() {
+        let s1 = Source::new_path(StrictPath::new("/media/a.png"));
+        let s2 = Source::new_path(StrictPath::new("/media/b.png"));
+        let m1 = Media::Image {
+            path: StrictPath::new("/media/a.png"),
+        };
+        let m2 = Media::Image {
+            path: StrictPath::new("/media/b.png"),
+        };
+
+        let mut collection = Collection::default();
+        collection.insert(s1.clone(), m1.clone());
+        collection.insert(s2.clone(), m2.clone());
+
+        let sources = vec![s1, s2];
+
+        for _ in 0..20 {
+            assert_eq!(
+                Some(m2.clone()),
+                collection.pick_one(&sources, HashSet::new(), Some(&m1))
+            );
+            assert_eq!(
+                Some(m1.clone()),
+                collection.pick_one(&sources, HashSet::new(), Some(&m2))
+            );
+        }
+    }
+
+    #[test]
+    fn random_pick_falls_back_to_current_only_when_no_other_option() {
+        let s1 = Source::new_path(StrictPath::new("/media/a.png"));
+        let s2 = Source::new_path(StrictPath::new("/media/b.png"));
+        let m1 = Media::Image {
+            path: StrictPath::new("/media/a.png"),
+        };
+        let m2 = Media::Image {
+            path: StrictPath::new("/media/b.png"),
+        };
+
+        let mut collection = Collection::default();
+        collection.insert(s1.clone(), m1.clone());
+
+        // Only one media exists and `old` does not exclude it: falls back to `m1`.
+        assert_eq!(
+            Some(m1.clone()),
+            collection.pick_one(std::slice::from_ref(&s1), HashSet::new(), Some(&m1))
+        );
+
+        // When `old` explicitly excludes `m1` (e.g. EndOfStream/single-player refresh), returns `None`.
+        assert_eq!(
+            None,
+            collection.pick_one(std::slice::from_ref(&s1), HashSet::from([&m1]), Some(&m1))
+        );
+
+        // When another media exists but is active in another player or errored, falls back to `m1`.
+        collection.insert(s2.clone(), m2.clone());
+        let sources = vec![s1, s2];
+        assert_eq!(
+            Some(m1.clone()),
+            collection.pick_one(&sources, HashSet::from([&m2]), Some(&m1))
+        );
+        collection.mark_error(&m2);
+        assert_eq!(
+            Some(m1.clone()),
+            collection.pick_one(&sources, HashSet::new(), Some(&m1))
+        );
+    }
+
+    #[test]
+    fn mixed_sources_avoid_repeating_single_item_sequential_source() {
+        let mut seq = Source::new_path(StrictPath::new("/seq/a.png"));
+        seq.set_order(SourceOrder::Sequential);
+        let rnd = Source::new_path(StrictPath::new("/rnd/b.png"));
+
+        let a = Media::Image {
+            path: StrictPath::new("/seq/a.png"),
+        };
+        let b = Media::Image {
+            path: StrictPath::new("/rnd/b.png"),
+        };
+
+        let mut collection = Collection::default();
+        collection.insert(seq.clone(), a.clone());
+        collection.insert(rnd.clone(), b.clone());
+
+        let sources = vec![seq, rnd];
+
+        for _ in 0..20 {
+            assert_eq!(Some(b.clone()), collection.pick_one(&sources, HashSet::new(), Some(&a)));
+            assert_eq!(Some(a.clone()), collection.pick_one(&sources, HashSet::new(), Some(&b)));
+        }
     }
 
     fn write_file(dir: &tempfile::TempDir, rel: &str, bytes: &[u8]) {
