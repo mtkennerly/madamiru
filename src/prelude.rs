@@ -214,7 +214,7 @@ mod gstreamer_fallback {
         let mut seen = Vec::new();
 
         for value in root_env_values.iter().flatten() {
-            let trimmed = value.to_string_lossy().trim().to_owned();
+            let trimmed = value.to_string_lossy().trim().trim_matches('"').trim().to_owned();
             if trimmed.is_empty() {
                 continue;
             }
@@ -544,11 +544,14 @@ mod tests {
             std::path::MAIN_SEPARATOR
         );
 
+        let quoted_env_root = format!(" \"{}\" ", env_root.display());
+
         let candidates = gstreamer_fallback::collect_candidate_bin_dirs(
             &[
                 Some(OsString::from("   ")),
+                Some(OsString::from("\"\"")),
                 Some(OsString::from("relative/gstreamer")),
-                Some(env_root.as_os_str().to_os_string()),
+                Some(OsString::from(quoted_env_root)),
                 Some(OsString::from(duplicate_env_root)),
                 None,
             ],
