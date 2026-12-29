@@ -1745,20 +1745,27 @@ impl App {
         }
     }
 
+    fn map_subscription_event(event: iced::Event, status: iced::event::Status) -> Option<Message> {
+        match event {
+            iced::Event::Keyboard(event @ keyboard::Event::ModifiersChanged(_)) => Some(Message::KeyboardEvent(event)),
+            iced::Event::Keyboard(event) if status == iced::event::Status::Ignored => {
+                Some(Message::KeyboardEvent(event))
+            }
+            iced::Event::Window(iced::window::Event::CloseRequested) => Some(Message::Exit { force: false }),
+            iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                Some(Message::FileDragDrop(StrictPath::from(path)))
+            }
+            iced::Event::Window(iced::window::Event::Resized(_)) => Some(Message::CheckWindowMode),
+            iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
+            iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowUnfocused),
+            _ => None,
+        }
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             iced::system::theme_changes().map(Message::SystemThemeChanged),
-            iced::event::listen_with(|event, _status, _window| match event {
-                iced::Event::Keyboard(event) => Some(Message::KeyboardEvent(event)),
-                iced::Event::Window(iced::window::Event::CloseRequested) => Some(Message::Exit { force: false }),
-                iced::Event::Window(iced::window::Event::FileDropped(path)) => {
-                    Some(Message::FileDragDrop(StrictPath::from(path)))
-                }
-                iced::Event::Window(iced::window::Event::Resized(_)) => Some(Message::CheckWindowMode),
-                iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused),
-                iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowUnfocused),
-                _ => None,
-            }),
+            iced::event::listen_with(|event, status, _window| Self::map_subscription_event(event, status)),
             iced::time::every(Duration::from_millis(16)).map(Message::Tick),
             iced::time::every(Duration::from_secs(60 * 10)).map(|_| Message::FindMedia),
         ];
@@ -2197,5 +2204,29 @@ mod tests {
         });
 
         assert_eq!(Some((grid_id, None)), app.selection.pair());
+    }
+
+    #[test]
+    fn captured_keyboard_events_are_ignored_except_modifiers() {
+        let escape = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Escape),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        assert!(App::map_subscription_event(escape.clone(), iced::event::Status::Captured).is_none());
+        assert!(matches!(
+            App::map_subscription_event(escape, iced::event::Status::Ignored),
+            Some(Message::KeyboardEvent(_))
+        ));
+
+        let modifiers = iced::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::SHIFT));
+        assert!(matches!(
+            App::map_subscription_event(modifiers, iced::event::Status::Captured),
+            Some(Message::KeyboardEvent(_))
+        ));
     }
 }
