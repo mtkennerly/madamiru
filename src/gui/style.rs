@@ -1,6 +1,9 @@
+use std::f32::consts::PI;
+
 use iced::{
-    Background, Border, Color, Shadow, Vector,
+    Background, Border, Color, Gradient, Radians, Shadow, Vector,
     border::Radius,
+    gradient,
     widget::{button, checkbox, container, pane_grid, pick_list, rule, scrollable, slider, svg, text_input},
 };
 
@@ -37,6 +40,10 @@ pub struct Theme {
     system_theme: iced::theme::Mode,
     background: Color,
     modal_background: Color,
+    overlay_edge: Color,
+    overlay_center: Color,
+    overlay_field: Color,
+    overlay_text: Color,
     field: Color,
     text: Color,
     text_button: Color,
@@ -50,11 +57,17 @@ pub struct Theme {
 impl Theme {
     pub fn new(config: &config::View, system_theme: iced::theme::Mode) -> Self {
         let light_text = rgb8!(26, 29, 34);
+        let dark_background = rgb8!(41, 41, 41);
+        let dark_field = rgb8!(74, 74, 74);
         let light = Self {
             source: *config,
             system_theme,
             background: rgb8!(246, 247, 249),
             modal_background: light_text.alpha(0.22),
+            overlay_edge: Color::BLACK,
+            overlay_center: dark_background,
+            overlay_field: dark_field,
+            overlay_text: Color::WHITE,
             field: rgb8!(222, 225, 230),
             text: light_text,
             text_button: Color::WHITE,
@@ -75,17 +88,14 @@ impl Theme {
 
         match resolved {
             config::Theme::Light => light,
-            config::Theme::Dark | config::Theme::System => {
-                let dark_field = rgb8!(74, 74, 74);
-                Self {
-                    background: rgb8!(41, 41, 41),
-                    modal_background: dark_field.alpha(0.5),
-                    field: dark_field,
-                    text: Color::WHITE,
-                    accent: rgb8!(92, 158, 255),
-                    ..light
-                }
-            }
+            config::Theme::Dark | config::Theme::System => Self {
+                background: dark_background,
+                modal_background: dark_field.alpha(0.5),
+                field: dark_field,
+                text: Color::WHITE,
+                accent: rgb8!(92, 158, 255),
+                ..light
+            },
         }
     }
 
@@ -193,6 +203,7 @@ pub enum Button {
     Negative,
     Bare,
     Icon,
+    OverlayIcon,
     IconToggle {
         open: bool,
         active: bool,
@@ -210,7 +221,7 @@ impl button::Catalog for Theme {
             background: match class {
                 Button::Primary => Some(self.positive.into()),
                 Button::Negative => Some(self.negative.into()),
-                Button::Bare | Button::Icon | Button::IconToggle { open: false, .. } => None,
+                Button::Bare | Button::Icon | Button::OverlayIcon | Button::IconToggle { open: false, .. } => None,
                 Button::IconToggle { open: true, .. } => Some(self.field.alpha(0.6).into()),
             },
             border: Border {
@@ -223,6 +234,7 @@ impl button::Catalog for Theme {
             },
             text_color: match class {
                 Button::IconToggle { active: true, .. } => self.accent,
+                Button::OverlayIcon => self.overlay_text,
                 Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text,
                 _ => self.text_button,
             },
@@ -239,6 +251,7 @@ impl button::Catalog for Theme {
                 background: match class {
                     Button::Primary => Some(self.positive.alpha(0.8).into()),
                     Button::Negative => Some(self.negative.alpha(0.8).into()),
+                    Button::OverlayIcon => Some(self.overlay_text.alpha(0.2).into()),
                     Button::Bare | Button::Icon | Button::IconToggle { open: false, .. } => {
                         Some(self.text.alpha(0.2).into())
                     }
@@ -247,6 +260,7 @@ impl button::Catalog for Theme {
                 border: active.border,
                 text_color: match class {
                     Button::IconToggle { active: true, .. } => self.accent.alpha(0.9),
+                    Button::OverlayIcon => self.overlay_text.alpha(0.9),
                     Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text.alpha(0.9),
                     _ => self.text_button.alpha(0.9),
                 },
@@ -296,6 +310,9 @@ pub enum Container {
     Player {
         selected: bool,
     },
+    PlayerOverlayTop,
+    PlayerOverlayCenter,
+    PlayerOverlayBottom,
     PlayerGroup {
         selected: bool,
     },
@@ -318,6 +335,19 @@ impl container::Catalog for Theme {
                 Container::Wrapper => Color::TRANSPARENT.into(),
                 Container::Control => self.field.alpha(0.15).into(),
                 Container::Player { .. } => self.field.alpha(0.15).into(),
+                Container::PlayerOverlayTop => Background::Gradient(Gradient::Linear(
+                    gradient::Linear::new(Radians(PI))
+                        .add_stop(0.0, self.overlay_edge.alpha(0.75))
+                        .add_stop(0.6, self.overlay_edge.alpha(0.45))
+                        .add_stop(1.0, self.overlay_edge.alpha(0.0)),
+                )),
+                Container::PlayerOverlayCenter => self.overlay_center.alpha(0.7).into(),
+                Container::PlayerOverlayBottom => Background::Gradient(Gradient::Linear(
+                    gradient::Linear::new(Radians(0.0))
+                        .add_stop(0.0, self.overlay_edge.alpha(0.75))
+                        .add_stop(0.6, self.overlay_edge.alpha(0.45))
+                        .add_stop(1.0, self.overlay_edge.alpha(0.0)),
+                )),
                 Container::PlayerGroup { .. } => self.field.alpha(0.3).into(),
                 Container::PlayerGroupControls => self.field.into(),
                 Container::PlayerGroupTitle => self.field.alpha(0.45).into(),
@@ -329,7 +359,10 @@ impl container::Catalog for Theme {
             }),
             border: Border {
                 color: match class {
-                    Container::Wrapper => Color::TRANSPARENT,
+                    Container::Wrapper
+                    | Container::PlayerOverlayTop
+                    | Container::PlayerOverlayCenter
+                    | Container::PlayerOverlayBottom => Color::TRANSPARENT,
                     Container::Control => self.field.alpha(0.8),
                     Container::Player { selected } => {
                         if *selected {
@@ -375,6 +408,7 @@ impl container::Catalog for Theme {
                             0.0.into()
                         }
                     }
+                    Container::PlayerOverlayCenter => 30.0.into(),
                     Container::PlayerGroup { .. } => Radius::new(0.0),
                     Container::PlayerGroupTitle => Radius::new(10.0).bottom(0.0),
                     Container::ModalBackground => 5.0.into(),
@@ -385,6 +419,9 @@ impl container::Catalog for Theme {
             },
             text_color: match class {
                 Container::Wrapper => None,
+                Container::PlayerOverlayTop | Container::PlayerOverlayCenter | Container::PlayerOverlayBottom => {
+                    Some(self.overlay_text)
+                }
                 _ => Some(self.text),
             },
             shadow: Shadow {
@@ -610,7 +647,11 @@ impl text_input::Catalog for Theme {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Slider;
+pub enum Slider {
+    #[default]
+    Default,
+    Overlay,
+}
 impl iced::widget::slider::Catalog for Theme {
     type Class<'a> = Slider;
 
@@ -618,15 +659,19 @@ impl iced::widget::slider::Catalog for Theme {
         Default::default()
     }
 
-    fn style(&self, _class: &Self::Class<'_>, status: slider::Status) -> slider::Style {
+    fn style(&self, class: &Self::Class<'_>, status: slider::Status) -> slider::Style {
         let fade = 0.75;
+        let unfilled = match class {
+            Slider::Default => self.field,
+            Slider::Overlay => self.overlay_field,
+        };
 
         let active = slider::Style {
             rail: slider::Rail {
-                backgrounds: (self.positive.alpha(fade).into(), self.field.alpha(fade).into()),
+                backgrounds: (self.positive.alpha(fade).into(), unfilled.alpha(fade).into()),
                 width: 5.0,
                 border: Border {
-                    color: self.field.alpha(fade),
+                    color: unfilled.alpha(fade),
                     width: 1.0,
                     radius: 5.0.into(),
                 },
@@ -635,7 +680,7 @@ impl iced::widget::slider::Catalog for Theme {
                 shape: slider::HandleShape::Circle { radius: 5.0 },
                 background: self.positive.alpha(fade).into(),
                 border_width: 1.0,
-                border_color: self.field.alpha(fade),
+                border_color: unfilled.alpha(fade),
             },
         };
 
@@ -643,12 +688,16 @@ impl iced::widget::slider::Catalog for Theme {
             slider::Status::Active => active,
             slider::Status::Hovered | slider::Status::Dragged => slider::Style {
                 rail: slider::Rail {
-                    backgrounds: (self.positive.into(), self.field.into()),
+                    backgrounds: (self.positive.into(), unfilled.into()),
+                    border: Border {
+                        color: unfilled,
+                        ..active.rail.border
+                    },
                     ..active.rail
                 },
                 handle: slider::Handle {
                     background: self.positive.into(),
-                    border_color: self.field,
+                    border_color: unfilled,
                     ..active.handle
                 },
             },

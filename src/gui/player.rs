@@ -41,7 +41,7 @@ const VIDEO_STEP: Duration = Duration::from_secs(10);
 #[cfg(feature = "video")]
 const VIDEO_SEEK_ACCURATE: bool = false;
 
-fn timestamps<'a>(current: Duration, total: Duration) -> Element<'a> {
+fn timestamps<'a>(current: Duration, total: Duration, compact: bool) -> Element<'a> {
     let current = current.as_secs();
     let total = total.as_secs();
 
@@ -51,10 +51,12 @@ fn timestamps<'a>(current: Duration, total: Duration) -> Element<'a> {
         (timestamp_mmss(current), timestamp_mmss(total))
     };
 
+    let size = if compact { 12 } else { 14 };
+
     Row::new()
-        .push(text(current))
+        .push(text(current).size(size))
         .push(space::horizontal())
-        .push(text(total))
+        .push(text(total).size(size))
         .into()
 }
 
@@ -303,13 +305,201 @@ impl Update {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Overlay {
     show: bool,
+    compact_center: bool,
+    mini_top: bool,
+    edge_fade: u32,
     center_controls: bool,
     top_controls: bool,
     bottom_controls: bool,
     timestamps: bool,
+}
+
+impl Overlay {
+    fn top_icon<'a>(self, icon: Icon) -> button::CustomButton<'a> {
+        let btn = if self.mini_top {
+            button::mini_icon(icon).padding([3, 5])
+        } else {
+            button::icon(icon)
+        };
+        btn.class(style::Button::OverlayIcon)
+    }
+
+    fn center_icon<'a>(self, icon: Icon) -> button::CustomButton<'a> {
+        let btn = if self.compact_center {
+            button::icon(icon).padding([3, 6])
+        } else {
+            button::icon(icon)
+        };
+        btn.class(style::Button::OverlayIcon)
+    }
+
+    fn center_big_icon<'a>(self, icon: Icon) -> button::CustomButton<'a> {
+        let btn = if self.compact_center {
+            button::icon(icon).padding([3, 6])
+        } else {
+            button::big_icon(icon)
+        };
+        btn.class(style::Button::OverlayIcon)
+    }
+
+    fn media_top_right<'a>(self, grid_id: grid::Id, player_id: Id) -> Vec<Element<'a>> {
+        vec![
+            self.top_icon(Icon::Refresh)
+                .on_press(Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::Refresh,
+                })
+                .tooltip(lang::action::shuffle())
+                .into(),
+            self.top_icon(Icon::Close)
+                .on_press(Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::Close,
+                })
+                .tooltip(lang::action::close())
+                .into(),
+        ]
+    }
+
+    fn top<'a>(self, left: Vec<Element<'a>>, right: Vec<Element<'a>>) -> Option<Container<'a>> {
+        if !self.top_controls {
+            return None;
+        }
+
+        let row = Row::from_vec(left)
+            .align_y(alignment::Vertical::Center)
+            .push(space::horizontal())
+            .extend(right);
+
+        Some(
+            Container::new(
+                Container::new(row)
+                    .padding(padding::bottom(self.edge_fade))
+                    .width(Length::Fill)
+                    .class(style::Container::PlayerOverlayTop),
+            )
+            .align_top(Length::Fill)
+            .width(Length::Fill),
+        )
+    }
+
+    fn center<'a>(self, items: Vec<Element<'a>>) -> Option<Container<'a>> {
+        if !self.center_controls {
+            return None;
+        }
+
+        let pad = match (self.compact_center, items.len()) {
+            (true, 1) => [2, 4],
+            (true, _) => [2, 6],
+            (false, 1) => [4, 8],
+            (false, _) => [4, 12],
+        };
+
+        let row = Row::from_vec(items)
+            .spacing(5)
+            .align_y(alignment::Vertical::Center)
+            .padding(pad);
+
+        Some(Container::new(Container::new(row).class(style::Container::PlayerOverlayCenter)).center(Length::Fill))
+    }
+
+    fn playback_center<'a>(
+        self,
+        grid_id: grid::Id,
+        player_id: Id,
+        paused: bool,
+        muted: bool,
+        looping: bool,
+    ) -> Option<Container<'a>> {
+        self.center(vec![
+            self.center_icon(if muted { Icon::Mute } else { Icon::VolumeHigh })
+                .on_press(Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::SetMute(!muted),
+                })
+                .tooltip(if muted {
+                    lang::action::unmute()
+                } else {
+                    lang::action::mute()
+                })
+                .into(),
+            self.center_big_icon(if paused { Icon::Play } else { Icon::Pause })
+                .on_press(Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::SetPause(!paused),
+                })
+                .tooltip(if paused {
+                    lang::action::play()
+                } else {
+                    lang::action::pause()
+                })
+                .into(),
+            self.center_icon(if looping { Icon::Loop } else { Icon::Shuffle })
+                .on_press(Message::Player {
+                    grid_id,
+                    player_id,
+                    event: Event::SetLoop(!looping),
+                })
+                .tooltip(if looping {
+                    lang::tell::player_will_loop()
+                } else {
+                    lang::tell::player_will_shuffle()
+                })
+                .into(),
+        ])
+    }
+
+    fn bottom<'a>(
+        self,
+        grid_id: grid::Id,
+        player_id: Id,
+        position: Duration,
+        duration: Duration,
+    ) -> Option<Container<'a>> {
+        if !self.bottom_controls {
+            return None;
+        }
+
+        Some(
+            Container::new(
+                Container::new(
+                    Column::new()
+                        .padding(padding::top(self.edge_fade).left(10).right(10).bottom(5))
+                        .push(
+                            self.timestamps
+                                .then_some(timestamps(position, duration, self.compact_center)),
+                        )
+                        .push(Container::new(
+                            iced::widget::slider(0.0..=duration.as_secs_f64(), position.as_secs_f64(), move |x| {
+                                Message::Player {
+                                    grid_id,
+                                    player_id,
+                                    event: Event::Seek(Duration::from_secs_f64(x)),
+                                }
+                            })
+                            .class(style::Slider::Overlay)
+                            .step(0.1)
+                            .on_release(Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::SeekStop,
+                            }),
+                        )),
+                )
+                .width(Length::Fill)
+                .class(style::Container::PlayerOverlayBottom),
+            )
+            .align_bottom(Length::Fill)
+            .center_x(Length::Fill),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1104,10 +1294,16 @@ impl Player {
 
     fn overlay(&self, viewport: iced::Size, obscured: bool, hovered: bool) -> Overlay {
         let show = !obscured && hovered;
+        let compact_center = viewport.height < 180.0 || viewport.width < 260.0;
+        let mini_top = viewport.width < 180.0;
+        let edge_fade = (viewport.height * 0.12).clamp(6.0, 18.0) as u32;
 
         match self {
             Self::Idle { .. } | Self::Loading { .. } => Overlay {
                 show,
+                compact_center,
+                mini_top,
+                edge_fade,
                 center_controls: false,
                 top_controls: show && viewport.width > 80.0,
                 bottom_controls: false,
@@ -1115,6 +1311,9 @@ impl Player {
             },
             Self::Error { .. } => Overlay {
                 show,
+                compact_center,
+                mini_top,
+                edge_fade,
                 center_controls: show && viewport.height > 40.0 && viewport.width > 80.0,
                 top_controls: show && viewport.width > 80.0,
                 bottom_controls: false,
@@ -1122,6 +1321,9 @@ impl Player {
             },
             Self::Image { .. } | Self::Svg { .. } | Self::AnimatedImage { .. } => Overlay {
                 show,
+                compact_center,
+                mini_top,
+                edge_fade,
                 center_controls: show && viewport.height > 100.0 && viewport.width > 150.0,
                 top_controls: show && viewport.width > 100.0,
                 bottom_controls: show && viewport.height > 40.0,
@@ -1130,6 +1332,9 @@ impl Player {
             #[cfg(feature = "audio")]
             Self::Audio { .. } => Overlay {
                 show,
+                compact_center,
+                mini_top,
+                edge_fade,
                 center_controls: show && viewport.height > 100.0 && viewport.width > 150.0,
                 top_controls: show && viewport.width > 100.0,
                 bottom_controls: show && viewport.height > 40.0,
@@ -1138,6 +1343,9 @@ impl Player {
             #[cfg(feature = "video")]
             Self::Video { .. } => Overlay {
                 show,
+                compact_center,
+                mini_top,
+                edge_fade,
                 center_controls: show && viewport.height > 100.0 && viewport.width > 150.0,
                 top_controls: show && viewport.width > 100.0,
                 bottom_controls: show && viewport.height > 40.0,
@@ -1858,33 +2066,22 @@ impl Player {
                     .width(Length::Fill)
                     .height(Length::Fill);
 
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
+                let top_controls = overlay.top(
+                    Vec::new(),
+                    vec![
+                        overlay
+                            .top_icon(Icon::Close)
+                            .on_press(Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::Close,
+                            })
+                            .tooltip(lang::action::close())
+                            .into(),
+                    ],
                 );
 
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new().push(space::horizontal()).push(
-                            button::icon(Icon::Close)
-                                .on_press(Message::Player {
-                                    grid_id,
-                                    player_id,
-                                    event: Event::Close,
-                                })
-                                .tooltip(lang::action::close()),
-                        ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
-
-                Stack::new()
-                    .push(body)
-                    .push(controls_background)
-                    .push(top_controls)
-                    .into()
+                Stack::new().push(body).push(top_controls).into()
             }
             Self::Error {
                 media,
@@ -1899,62 +2096,42 @@ impl Player {
                     .width(Length::Fill)
                     .height(Length::Fill);
 
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
+                let top_controls = overlay.top(
+                    vec![
+                        overlay
+                            .top_icon(Icon::OpenInNew)
+                            .on_press(Message::OpenDir {
+                                path: media.path().clone(),
+                            })
+                            .tooltip(media.path().render())
+                            .into(),
+                    ],
+                    vec![
+                        overlay
+                            .top_icon(Icon::Close)
+                            .on_press(Message::Player {
+                                grid_id,
+                                player_id,
+                                event: Event::Close,
+                            })
+                            .tooltip(lang::action::close())
+                            .into(),
+                    ],
                 );
 
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .push(
-                                button::icon(Icon::OpenInNew)
-                                    .on_press(Message::OpenDir {
-                                        path: media.path().clone(),
-                                    })
-                                    .tooltip(media.path().render()),
-                            )
-                            .push(space::horizontal())
-                            .push(
-                                button::icon(Icon::Close)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Close,
-                                    })
-                                    .tooltip(lang::action::close()),
-                            ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
+                let center_controls = overlay.center(vec![
+                    overlay
+                        .center_big_icon(Icon::Refresh)
+                        .on_press(Message::Player {
+                            grid_id,
+                            player_id,
+                            event: Event::Refresh,
+                        })
+                        .tooltip(lang::action::shuffle())
+                        .into(),
+                ]);
 
-                let center_controls = overlay.center_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .spacing(5)
-                            .align_y(alignment::Vertical::Center)
-                            .padding(padding::all(10.0))
-                            .push(
-                                button::big_icon(Icon::Refresh)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Refresh,
-                                    })
-                                    .tooltip(lang::action::shuffle()),
-                            ),
-                    )
-                    .center(Length::Fill),
-                );
-
-                Stack::new()
-                    .push(body)
-                    .push(controls_background)
-                    .push(top_controls)
-                    .push(center_controls)
-                    .into()
+                Stack::new().push(body).push(top_controls).push(center_controls).into()
             }
             Self::Image {
                 media,
@@ -1981,124 +2158,23 @@ impl Player {
                 .width(Length::Fill)
                 .height(Length::Fill);
 
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
+                let top_controls = overlay.top(
+                    vec![
+                        overlay
+                            .top_icon(Icon::Image)
+                            .on_press(Message::OpenDir {
+                                path: media.path().clone(),
+                            })
+                            .tooltip(media.path().render())
+                            .into(),
+                    ],
+                    overlay.media_top_right(grid_id, player_id),
                 );
-
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .push(
-                                button::icon(Icon::Image)
-                                    .on_press(Message::OpenDir {
-                                        path: media.path().clone(),
-                                    })
-                                    .tooltip(media.path().render()),
-                            )
-                            .push(space::horizontal())
-                            .push(
-                                button::icon(Icon::Refresh)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Refresh,
-                                    })
-                                    .tooltip(lang::action::shuffle()),
-                            )
-                            .push(
-                                button::icon(Icon::Close)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Close,
-                                    })
-                                    .tooltip(lang::action::close()),
-                            ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
-
-                let center_controls = overlay.center_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .spacing(5)
-                            .align_y(alignment::Vertical::Center)
-                            .padding(padding::all(10.0))
-                            .push(
-                                button::icon(if *muted { Icon::Mute } else { Icon::VolumeHigh })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetMute(!*muted),
-                                    })
-                                    .tooltip(if *muted {
-                                        lang::action::unmute()
-                                    } else {
-                                        lang::action::mute()
-                                    }),
-                            )
-                            .push(
-                                button::big_icon(if *paused { Icon::Play } else { Icon::Pause })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetPause(!*paused),
-                                    })
-                                    .tooltip(if *paused {
-                                        lang::action::play()
-                                    } else {
-                                        lang::action::pause()
-                                    }),
-                            )
-                            .push(
-                                button::icon(if *looping { Icon::Loop } else { Icon::Shuffle })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetLoop(!*looping),
-                                    })
-                                    .tooltip(if *looping {
-                                        lang::tell::player_will_loop()
-                                    } else {
-                                        lang::tell::player_will_shuffle()
-                                    }),
-                            ),
-                    )
-                    .center(Length::Fill),
-                );
-
-                let bottom_controls = overlay.bottom_controls.then_some(
-                    Container::new(
-                        Column::new()
-                            .padding(padding::left(10).right(10).bottom(5))
-                            .push(space::vertical())
-                            .push(overlay.timestamps.then_some(timestamps(*position, *duration)))
-                            .push(Container::new(
-                                iced::widget::slider(0.0..=duration.as_secs_f64(), position.as_secs_f64(), move |x| {
-                                    Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Seek(Duration::from_secs_f64(x)),
-                                    }
-                                })
-                                .step(0.1)
-                                .on_release(Message::Player {
-                                    grid_id,
-                                    player_id,
-                                    event: Event::SeekStop,
-                                }),
-                            )),
-                    )
-                    .align_bottom(Length::Fill)
-                    .center_x(Length::Fill),
-                );
+                let center_controls = overlay.playback_center(grid_id, player_id, *paused, *muted, *looping);
+                let bottom_controls = overlay.bottom(grid_id, player_id, *position, *duration);
 
                 Stack::new()
                     .push(body)
-                    .push(controls_background)
                     .push(top_controls)
                     .push(center_controls)
                     .push(bottom_controls)
@@ -2129,124 +2205,23 @@ impl Player {
                 .width(Length::Fill)
                 .height(Length::Fill);
 
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
+                let top_controls = overlay.top(
+                    vec![
+                        overlay
+                            .top_icon(Icon::Image)
+                            .on_press(Message::OpenDir {
+                                path: media.path().clone(),
+                            })
+                            .tooltip(media.path().render())
+                            .into(),
+                    ],
+                    overlay.media_top_right(grid_id, player_id),
                 );
-
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .push(
-                                button::icon(Icon::Image)
-                                    .on_press(Message::OpenDir {
-                                        path: media.path().clone(),
-                                    })
-                                    .tooltip(media.path().render()),
-                            )
-                            .push(space::horizontal())
-                            .push(
-                                button::icon(Icon::Refresh)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Refresh,
-                                    })
-                                    .tooltip(lang::action::shuffle()),
-                            )
-                            .push(
-                                button::icon(Icon::Close)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Close,
-                                    })
-                                    .tooltip(lang::action::close()),
-                            ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
-
-                let center_controls = overlay.center_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .spacing(5)
-                            .align_y(alignment::Vertical::Center)
-                            .padding(padding::all(10.0))
-                            .push(
-                                button::icon(if *muted { Icon::Mute } else { Icon::VolumeHigh })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetMute(!*muted),
-                                    })
-                                    .tooltip(if *muted {
-                                        lang::action::unmute()
-                                    } else {
-                                        lang::action::mute()
-                                    }),
-                            )
-                            .push(
-                                button::big_icon(if *paused { Icon::Play } else { Icon::Pause })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetPause(!*paused),
-                                    })
-                                    .tooltip(if *paused {
-                                        lang::action::play()
-                                    } else {
-                                        lang::action::pause()
-                                    }),
-                            )
-                            .push(
-                                button::icon(if *looping { Icon::Loop } else { Icon::Shuffle })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetLoop(!*looping),
-                                    })
-                                    .tooltip(if *looping {
-                                        lang::tell::player_will_loop()
-                                    } else {
-                                        lang::tell::player_will_shuffle()
-                                    }),
-                            ),
-                    )
-                    .center(Length::Fill),
-                );
-
-                let bottom_controls = overlay.bottom_controls.then_some(
-                    Container::new(
-                        Column::new()
-                            .padding(padding::left(10).right(10).bottom(5))
-                            .push(space::vertical())
-                            .push(overlay.timestamps.then_some(timestamps(*position, *duration)))
-                            .push(Container::new(
-                                iced::widget::slider(0.0..=duration.as_secs_f64(), position.as_secs_f64(), move |x| {
-                                    Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Seek(Duration::from_secs_f64(x)),
-                                    }
-                                })
-                                .step(0.1)
-                                .on_release(Message::Player {
-                                    grid_id,
-                                    player_id,
-                                    event: Event::SeekStop,
-                                }),
-                            )),
-                    )
-                    .align_bottom(Length::Fill)
-                    .center_x(Length::Fill),
-                );
+                let center_controls = overlay.playback_center(grid_id, player_id, *paused, *muted, *looping);
+                let bottom_controls = overlay.bottom(grid_id, player_id, *position, *duration);
 
                 Stack::new()
                     .push(body)
-                    .push(controls_background)
                     .push(top_controls)
                     .push(center_controls)
                     .push(bottom_controls)
@@ -2280,124 +2255,23 @@ impl Player {
                         .height(Length::Fill)
                 };
 
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
+                let top_controls = overlay.top(
+                    vec![
+                        overlay
+                            .top_icon(Icon::Image)
+                            .on_press(Message::OpenDir {
+                                path: media.path().clone(),
+                            })
+                            .tooltip(media.path().render())
+                            .into(),
+                    ],
+                    overlay.media_top_right(grid_id, player_id),
                 );
-
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .push(
-                                button::icon(Icon::Image)
-                                    .on_press(Message::OpenDir {
-                                        path: media.path().clone(),
-                                    })
-                                    .tooltip(media.path().render()),
-                            )
-                            .push(space::horizontal())
-                            .push(
-                                button::icon(Icon::Refresh)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Refresh,
-                                    })
-                                    .tooltip(lang::action::shuffle()),
-                            )
-                            .push(
-                                button::icon(Icon::Close)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Close,
-                                    })
-                                    .tooltip(lang::action::close()),
-                            ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
-
-                let center_controls = overlay.center_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .spacing(5)
-                            .align_y(alignment::Vertical::Center)
-                            .padding(padding::all(10.0))
-                            .push(
-                                button::icon(if *muted { Icon::Mute } else { Icon::VolumeHigh })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetMute(!*muted),
-                                    })
-                                    .tooltip(if *muted {
-                                        lang::action::unmute()
-                                    } else {
-                                        lang::action::mute()
-                                    }),
-                            )
-                            .push(
-                                button::big_icon(if *paused { Icon::Play } else { Icon::Pause })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetPause(!*paused),
-                                    })
-                                    .tooltip(if *paused {
-                                        lang::action::play()
-                                    } else {
-                                        lang::action::pause()
-                                    }),
-                            )
-                            .push(
-                                button::icon(if *looping { Icon::Loop } else { Icon::Shuffle })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetLoop(!*looping),
-                                    })
-                                    .tooltip(if *looping {
-                                        lang::tell::player_will_loop()
-                                    } else {
-                                        lang::tell::player_will_shuffle()
-                                    }),
-                            ),
-                    )
-                    .center(Length::Fill),
-                );
-
-                let bottom_controls = overlay.bottom_controls.then_some(
-                    Container::new(
-                        Column::new()
-                            .padding(padding::left(10).right(10).bottom(5))
-                            .push(space::vertical())
-                            .push(overlay.timestamps.then_some(timestamps(*position, *duration)))
-                            .push(Container::new(
-                                iced::widget::slider(0.0..=duration.as_secs_f64(), position.as_secs_f64(), move |x| {
-                                    Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Seek(Duration::from_secs_f64(x)),
-                                    }
-                                })
-                                .step(0.1)
-                                .on_release(Message::Player {
-                                    grid_id,
-                                    player_id,
-                                    event: Event::SeekStop,
-                                }),
-                            )),
-                    )
-                    .align_bottom(Length::Fill)
-                    .center_x(Length::Fill),
-                );
+                let center_controls = overlay.playback_center(grid_id, player_id, *paused, *muted, *looping);
+                let bottom_controls = overlay.bottom(grid_id, player_id, *position, *duration);
 
                 Stack::new()
                     .push(body)
-                    .push(controls_background)
                     .push(top_controls)
                     .push(center_controls)
                     .push(bottom_controls)
@@ -2424,12 +2298,6 @@ impl Player {
                     viewport,
                     obscured,
                     *hovered || selected || *dragging || *selecting_visualizer,
-                );
-
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
                 );
 
                 let active_effects: Vec<&VisualizerEffect> = if !visualizer_overrides.is_empty() {
@@ -2567,7 +2435,8 @@ impl Player {
                         );
 
                     DropDown::new(
-                        button::icon(Icon::Gradient)
+                        overlay
+                            .top_icon(Icon::Gradient)
                             .on_press(Message::Player {
                                 grid_id,
                                 player_id,
@@ -2587,120 +2456,22 @@ impl Player {
                     })
                 };
 
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .align_y(alignment::Vertical::Center)
-                            .push(
-                                button::icon(Icon::Music)
-                                    .on_press(Message::OpenDir {
-                                        path: media.path().clone(),
-                                    })
-                                    .tooltip(media.path().render()),
-                            )
-                            .push(visualizer_menu)
-                            .push(space::horizontal())
-                            .push(
-                                button::icon(Icon::Refresh)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Refresh,
-                                    })
-                                    .tooltip(lang::action::shuffle()),
-                            )
-                            .push(
-                                button::icon(Icon::Close)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Close,
-                                    })
-                                    .tooltip(lang::action::close()),
-                            ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
-
-                let center_controls = overlay.center_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .spacing(5)
-                            .align_y(alignment::Vertical::Center)
-                            .padding(padding::all(10.0))
-                            .push({
-                                let muted = sink.volume() == 0.0;
-
-                                button::icon(if muted { Icon::Mute } else { Icon::VolumeHigh })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetMute(!muted),
-                                    })
-                                    .tooltip(if muted {
-                                        lang::action::unmute()
-                                    } else {
-                                        lang::action::mute()
-                                    })
+                let top_controls = overlay.top(
+                    vec![
+                        overlay
+                            .top_icon(Icon::Music)
+                            .on_press(Message::OpenDir {
+                                path: media.path().clone(),
                             })
-                            .push({
-                                button::big_icon(if *paused { Icon::Play } else { Icon::Pause })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetPause(!*paused),
-                                    })
-                                    .tooltip(if *paused {
-                                        lang::action::play()
-                                    } else {
-                                        lang::action::pause()
-                                    })
-                            })
-                            .push(
-                                button::icon(if *looping { Icon::Loop } else { Icon::Shuffle })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetLoop(!*looping),
-                                    })
-                                    .tooltip(if *looping {
-                                        lang::tell::player_will_loop()
-                                    } else {
-                                        lang::tell::player_will_shuffle()
-                                    }),
-                            ),
-                    )
-                    .center(Length::Fill),
+                            .tooltip(media.path().render())
+                            .into(),
+                        visualizer_menu.into(),
+                    ],
+                    overlay.media_top_right(grid_id, player_id),
                 );
-
-                let bottom_controls = overlay.bottom_controls.then_some(
-                    Container::new(
-                        Column::new()
-                            .padding(padding::left(10).right(10).bottom(5))
-                            .push(space::vertical())
-                            .push(overlay.timestamps.then_some(timestamps(sink.get_pos(), *duration)))
-                            .push(Container::new(
-                                iced::widget::slider(
-                                    0.0..=duration.as_secs_f64(),
-                                    sink.get_pos().as_secs_f64(),
-                                    move |x| Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Seek(Duration::from_secs_f64(x)),
-                                    },
-                                )
-                                .step(0.1)
-                                .on_release(Message::Player {
-                                    grid_id,
-                                    player_id,
-                                    event: Event::SeekStop,
-                                }),
-                            )),
-                    )
-                    .align_bottom(Length::Fill)
-                    .center_x(Length::Fill),
-                );
+                let muted = sink.volume() == 0.0;
+                let center_controls = overlay.playback_center(grid_id, player_id, *paused, muted, *looping);
+                let bottom_controls = overlay.bottom(grid_id, player_id, sink.get_pos(), *duration);
 
                 let duration_secs = duration.as_secs_f64();
                 let position_secs = sink.get_pos().as_secs_f64();
@@ -2774,7 +2545,6 @@ impl Player {
 
                 Stack::new()
                     .push(body)
-                    .push(controls_background)
                     .push(top_controls)
                     .push(center_controls)
                     .push(bottom_controls)
@@ -2814,124 +2584,24 @@ impl Player {
                     .width(Length::Fill)
                     .height(Length::Fill);
 
-                let controls_background = overlay.show.then_some(
-                    Container::new("")
-                        .center(Length::Fill)
-                        .class(style::Container::ModalBackground),
+                let top_controls = overlay.top(
+                    vec![
+                        overlay
+                            .top_icon(Icon::Movie)
+                            .on_press(Message::OpenDir {
+                                path: media.path().clone(),
+                            })
+                            .tooltip(media.path().render())
+                            .into(),
+                    ],
+                    overlay.media_top_right(grid_id, player_id),
                 );
-
-                let top_controls = overlay.top_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .push(
-                                button::icon(Icon::Movie)
-                                    .on_press(Message::OpenDir {
-                                        path: media.path().clone(),
-                                    })
-                                    .tooltip(media.path().render()),
-                            )
-                            .push(space::horizontal())
-                            .push(
-                                button::icon(Icon::Refresh)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Refresh,
-                                    })
-                                    .tooltip(lang::action::shuffle()),
-                            )
-                            .push(
-                                button::icon(Icon::Close)
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Close,
-                                    })
-                                    .tooltip(lang::action::close()),
-                            ),
-                    )
-                    .align_top(Length::Fill)
-                    .width(Length::Fill),
-                );
-
-                let center_controls = overlay.center_controls.then_some(
-                    Container::new(
-                        Row::new()
-                            .spacing(5)
-                            .align_y(alignment::Vertical::Center)
-                            .padding(padding::all(10.0))
-                            .push(
-                                button::icon(if video.muted() { Icon::Mute } else { Icon::VolumeHigh })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetMute(!video.muted()),
-                                    })
-                                    .tooltip(if video.muted() {
-                                        lang::action::unmute()
-                                    } else {
-                                        lang::action::mute()
-                                    }),
-                            )
-                            .push(
-                                button::big_icon(if *paused { Icon::Play } else { Icon::Pause })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetPause(!*paused),
-                                    })
-                                    .tooltip(if *paused {
-                                        lang::action::play()
-                                    } else {
-                                        lang::action::pause()
-                                    }),
-                            )
-                            .push(
-                                button::icon(if video.looping() { Icon::Loop } else { Icon::Shuffle })
-                                    .on_press(Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::SetLoop(!video.looping()),
-                                    })
-                                    .tooltip(if video.looping() {
-                                        lang::tell::player_will_loop()
-                                    } else {
-                                        lang::tell::player_will_shuffle()
-                                    }),
-                            ),
-                    )
-                    .center(Length::Fill),
-                );
-
-                let bottom_controls = overlay.bottom_controls.then_some(
-                    Container::new(
-                        Column::new()
-                            .padding(padding::left(10).right(10).bottom(5))
-                            .push(space::vertical())
-                            .push(overlay.timestamps.then_some(timestamps(*position, *duration)))
-                            .push(Container::new(
-                                iced::widget::slider(0.0..=duration.as_secs_f64(), position.as_secs_f64(), move |x| {
-                                    Message::Player {
-                                        grid_id,
-                                        player_id,
-                                        event: Event::Seek(Duration::from_secs_f64(x)),
-                                    }
-                                })
-                                .step(0.1)
-                                .on_release(Message::Player {
-                                    grid_id,
-                                    player_id,
-                                    event: Event::SeekStop,
-                                }),
-                            )),
-                    )
-                    .align_bottom(Length::Fill)
-                    .center_x(Length::Fill),
-                );
+                let center_controls =
+                    overlay.playback_center(grid_id, player_id, *paused, video.muted(), video.looping());
+                let bottom_controls = overlay.bottom(grid_id, player_id, *position, *duration);
 
                 Stack::new()
                     .push(body)
-                    .push(controls_background)
                     .push(top_controls)
                     .push(center_controls)
                     .push(bottom_controls)

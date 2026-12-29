@@ -16,6 +16,8 @@
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).
   * When the config file is invalid, the application now asks whether to initialize default settings or exit.
     Previously, it would automatically reset to default.
+  * Player hover overlays now use top/bottom edge gradients and a compact center pill
+    instead of dimming the entire media area.
 * Fixed:
   * The UI could freeze or become choppy while loading media or scanning large/network folders.
   * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
