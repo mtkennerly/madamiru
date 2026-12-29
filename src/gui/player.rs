@@ -512,14 +512,19 @@ pub enum Category {
     Video,
 }
 
-pub enum Player {
-    Idle {
-        hovered: bool,
-    },
+#[derive(Default)]
+pub struct Player {
+    state: State,
+    hovered: bool,
+}
+
+#[derive(Default)]
+enum State {
+    #[default]
+    Idle,
     Loading {
         media: Media,
         load_id: LoadId,
-        hovered: bool,
         paused: bool,
         muted: bool,
         need_play_on_focus: bool,
@@ -528,7 +533,6 @@ pub enum Player {
     Error {
         media: Media,
         message: String,
-        hovered: bool,
     },
     Image {
         media: Media,
@@ -539,7 +543,6 @@ pub enum Player {
         muted: bool,
         looping: bool,
         dragging: bool,
-        hovered: bool,
         need_play_on_focus: bool,
     },
     Svg {
@@ -551,7 +554,6 @@ pub enum Player {
         muted: bool,
         looping: bool,
         dragging: bool,
-        hovered: bool,
         need_play_on_focus: bool,
     },
     AnimatedImage {
@@ -563,7 +565,6 @@ pub enum Player {
         muted: bool,
         looping: bool,
         dragging: bool,
-        hovered: bool,
         need_play_on_focus: bool,
     },
     #[cfg(feature = "audio")]
@@ -577,7 +578,6 @@ pub enum Player {
         paused: bool,
         looping: bool,
         dragging: bool,
-        hovered: bool,
         need_play_on_focus: bool,
         finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
         sample_buffer: Arc<std::sync::Mutex<audio::FftSampleBuffers>>,
@@ -598,47 +598,40 @@ pub enum Player {
         duration: Duration,
         paused: bool,
         dragging: bool,
-        hovered: bool,
         need_play_on_focus: bool,
     },
 }
 
-impl Default for Player {
-    fn default() -> Self {
-        Self::Idle { hovered: false }
-    }
-}
-
 impl Player {
     pub fn loading(media: Media, load_id: LoadId, playback: &Playback) -> Self {
-        Self::Loading {
-            media,
-            load_id,
+        Self {
+            state: State::Loading {
+                media,
+                load_id,
+                paused: playback.paused,
+                muted: playback.muted,
+                need_play_on_focus: false,
+                visualizer_overrides: Vec::new(),
+            },
             hovered: false,
-            paused: playback.paused,
-            muted: playback.muted,
-            need_play_on_focus: false,
-            visualizer_overrides: Vec::new(),
         }
     }
 
     pub fn load_id(&self) -> Option<LoadId> {
-        match self {
-            Self::Loading { load_id, .. } => Some(*load_id),
+        match &self.state {
+            State::Loading { load_id, .. } => Some(*load_id),
             _ => None,
         }
     }
 
     pub fn start_loading(&mut self, media: Media, load_id: LoadId, playback: &Playback) {
-        let hovered = self.is_hovered();
         let muted = self.is_muted().unwrap_or(playback.muted);
         let paused = playback.paused;
         let visualizer_overrides = self.current_visualizer_overrides();
 
-        *self = Self::Loading {
+        self.state = State::Loading {
             media,
             load_id,
-            hovered,
             paused,
             muted,
             need_play_on_focus: false,
@@ -656,14 +649,13 @@ impl Player {
         #[cfg(not(feature = "audio"))]
         let _ = custom_visualizers;
 
-        let Self::Loading {
-            hovered,
+        let State::Loading {
             paused,
             muted,
             need_play_on_focus,
             visualizer_overrides,
             ..
-        } = std::mem::take(self)
+        } = std::mem::take(&mut self.state)
         else {
             return Ok(());
         };
@@ -673,8 +665,8 @@ impl Player {
 
         let effective_playback = playback.with_paused(paused).with_muted(muted);
 
-        *self = match prepared {
-            Ok(PreparedMedia::Image(handle)) => Self::Image {
+        self.state = match prepared {
+            Ok(PreparedMedia::Image(handle)) => State::Image {
                 media,
                 handle,
                 position: Duration::ZERO,
@@ -683,10 +675,9 @@ impl Player {
                 muted,
                 looping: false,
                 dragging: false,
-                hovered,
                 need_play_on_focus,
             },
-            Ok(PreparedMedia::Svg(handle)) => Self::Svg {
+            Ok(PreparedMedia::Svg(handle)) => State::Svg {
                 media,
                 handle,
                 position: Duration::ZERO,
@@ -695,7 +686,6 @@ impl Player {
                 muted,
                 looping: false,
                 dragging: false,
-                hovered,
                 need_play_on_focus,
             },
             Ok(PreparedMedia::AnimatedImage(frames)) => {
@@ -703,7 +693,7 @@ impl Player {
                 let looped =
                     frames.duration(moving_picture::DEFAULT_SPEED) * effective_playback.minimum_animation_loops as u32;
 
-                Self::AnimatedImage {
+                State::AnimatedImage {
                     media,
                     frames,
                     position: Duration::ZERO,
@@ -712,7 +702,6 @@ impl Player {
                     muted,
                     looping: false,
                     dragging: false,
-                    hovered,
                     need_play_on_focus,
                 }
             }
@@ -724,7 +713,7 @@ impl Player {
                             .visualizer
                             .pick_effect(&effective_playback.visualizer.mode, custom_visualizers);
 
-                        Self::Audio {
+                        State::Audio {
                             media,
                             stream,
                             sink,
@@ -732,7 +721,6 @@ impl Player {
                             paused,
                             looping: false,
                             dragging: false,
-                            hovered,
                             need_play_on_focus,
                             finished,
                             sample_buffer,
@@ -745,10 +733,9 @@ impl Player {
                             visualizer_dt: 0.0,
                         }
                     }
-                    Err(e) => Self::Error {
+                    Err(e) => State::Error {
                         media,
                         message: e.message(),
-                        hovered,
                     },
                 }
             }
@@ -760,7 +747,7 @@ impl Player {
                     video.set_volume(effective_playback.volume as f64);
                 }
 
-                Self::Video {
+                State::Video {
                     media,
                     duration: video.duration(),
                     pipeline: video.pipeline(),
@@ -768,15 +755,10 @@ impl Player {
                     position: Duration::ZERO,
                     paused,
                     dragging: false,
-                    hovered,
                     need_play_on_focus,
                 }
             }
-            Err(message) => Self::Error {
-                media,
-                message,
-                hovered,
-            },
+            Err(message) => State::Error { media, message },
         };
 
         if self.is_error() { Err(()) } else { Ok(()) }
@@ -895,16 +877,16 @@ impl Player {
     }
 
     pub fn current_visualizer_effect(&self) -> Option<&VisualizerEffect> {
-        match self {
+        match &self.state {
             #[cfg(feature = "audio")]
-            Self::Audio { visualizer_effect, .. } => visualizer_effect.as_ref(),
+            State::Audio { visualizer_effect, .. } => visualizer_effect.as_ref(),
             _ => None,
         }
     }
 
     pub fn set_visualizer_effect(&mut self, next: Option<VisualizerEffect>) {
         #[cfg(feature = "audio")]
-        if let Self::Audio { visualizer_effect, .. } = self {
+        if let State::Audio { visualizer_effect, .. } = &mut self.state {
             *visualizer_effect = next;
         }
         #[cfg(not(feature = "audio"))]
@@ -912,12 +894,12 @@ impl Player {
     }
 
     fn current_visualizer_overrides(&self) -> Vec<VisualizerEffect> {
-        match self {
-            Self::Loading {
+        match &self.state {
+            State::Loading {
                 visualizer_overrides, ..
             } => visualizer_overrides.clone(),
             #[cfg(feature = "audio")]
-            Self::Audio {
+            State::Audio {
                 visualizer_overrides, ..
             } => visualizer_overrides.clone(),
             _ => Vec::new(),
@@ -925,14 +907,14 @@ impl Player {
     }
 
     pub fn prune_visualizer_overrides(&mut self, custom_visualizers: &CustomVisualizers) {
-        match self {
-            Self::Loading {
+        match &mut self.state {
+            State::Loading {
                 visualizer_overrides, ..
             } => {
                 visualizer_overrides.retain(|effect| custom_visualizers.is_available(effect));
             }
             #[cfg(feature = "audio")]
-            Self::Audio {
+            State::Audio {
                 visualizer_overrides, ..
             } => {
                 visualizer_overrides.retain(|effect| custom_visualizers.is_available(effect));
@@ -942,27 +924,25 @@ impl Player {
     }
 
     pub fn go_idle(&mut self) {
-        *self = Self::Idle {
-            hovered: self.is_hovered(),
-        };
+        self.state = State::Idle;
     }
 
     pub fn restart(&mut self) {
-        match self {
-            Self::Idle { .. } => {}
-            Self::Loading { .. } => {}
-            Self::Error { .. } => {}
-            Self::Image { position, .. } => {
+        match &mut self.state {
+            State::Idle => {}
+            State::Loading { .. } => {}
+            State::Error { .. } => {}
+            State::Image { position, .. } => {
                 *position = Duration::ZERO;
             }
-            Self::Svg { position, .. } => {
+            State::Svg { position, .. } => {
                 *position = Duration::ZERO;
             }
-            Self::AnimatedImage { position, .. } => {
+            State::AnimatedImage { position, .. } => {
                 *position = Duration::ZERO;
             }
             #[cfg(feature = "audio")]
-            Self::Audio {
+            State::Audio {
                 sink, paused, spectrum, ..
             } => {
                 let _ = sink.try_seek(Duration::ZERO);
@@ -971,7 +951,7 @@ impl Player {
                 spectrum.set_seed(audio::calculate_seed());
             }
             #[cfg(feature = "video")]
-            Self::Video {
+            State::Video {
                 video,
                 position,
                 paused,
@@ -986,120 +966,105 @@ impl Player {
     }
 
     pub fn media(&self) -> Option<&Media> {
-        match self {
-            Self::Idle { .. } => None,
-            Self::Loading { media, .. } => Some(media),
-            Self::Error { media, .. } => Some(media),
-            Self::Image { media, .. } => Some(media),
-            Self::Svg { media, .. } => Some(media),
-            Self::AnimatedImage { media, .. } => Some(media),
+        match &self.state {
+            State::Idle => None,
+            State::Loading { media, .. } => Some(media),
+            State::Error { media, .. } => Some(media),
+            State::Image { media, .. } => Some(media),
+            State::Svg { media, .. } => Some(media),
+            State::AnimatedImage { media, .. } => Some(media),
             #[cfg(feature = "audio")]
-            Self::Audio { media, .. } => Some(media),
+            State::Audio { media, .. } => Some(media),
             #[cfg(feature = "video")]
-            Self::Video { media, .. } => Some(media),
+            State::Video { media, .. } => Some(media),
         }
     }
 
     pub fn category(&self) -> Category {
-        match self {
-            Self::Idle { .. } => Category::Other,
-            Self::Loading { .. } => Category::Other,
-            Self::Error { .. } => Category::Other,
-            Self::Image { .. } => Category::Image,
-            Self::Svg { .. } => Category::Image,
-            Self::AnimatedImage { .. } => Category::Image,
+        match &self.state {
+            State::Idle => Category::Other,
+            State::Loading { .. } => Category::Other,
+            State::Error { .. } => Category::Other,
+            State::Image { .. } => Category::Image,
+            State::Svg { .. } => Category::Image,
+            State::AnimatedImage { .. } => Category::Image,
             #[cfg(feature = "audio")]
-            Self::Audio { .. } => Category::Audio,
+            State::Audio { .. } => Category::Audio,
             #[cfg(feature = "video")]
-            Self::Video { .. } => Category::Video,
+            State::Video { .. } => Category::Video,
         }
     }
 
     pub fn is_idle(&self) -> bool {
-        matches!(self, Self::Idle { .. })
+        matches!(self.state, State::Idle)
     }
 
     pub fn is_error(&self) -> bool {
-        match self {
-            Self::Idle { .. } => false,
-            Self::Loading { .. } => false,
-            Self::Error { .. } => true,
-            Self::Image { .. } => false,
-            Self::Svg { .. } => false,
-            Self::AnimatedImage { .. } => false,
+        match &self.state {
+            State::Idle => false,
+            State::Loading { .. } => false,
+            State::Error { .. } => true,
+            State::Image { .. } => false,
+            State::Svg { .. } => false,
+            State::AnimatedImage { .. } => false,
             #[cfg(feature = "audio")]
-            Self::Audio { .. } => false,
+            State::Audio { .. } => false,
             #[cfg(feature = "video")]
-            Self::Video { .. } => false,
+            State::Video { .. } => false,
         }
     }
 
     pub fn is_paused(&self) -> Option<bool> {
-        match self {
-            Self::Idle { .. } => None,
-            Self::Loading { paused, .. } => Some(*paused),
-            Self::Error { .. } => None,
-            Self::Image { paused, .. } => Some(*paused),
-            Self::Svg { paused, .. } => Some(*paused),
-            Self::AnimatedImage { paused, .. } => Some(*paused),
+        match &self.state {
+            State::Idle => None,
+            State::Loading { paused, .. } => Some(*paused),
+            State::Error { .. } => None,
+            State::Image { paused, .. } => Some(*paused),
+            State::Svg { paused, .. } => Some(*paused),
+            State::AnimatedImage { paused, .. } => Some(*paused),
             #[cfg(feature = "audio")]
-            Self::Audio { paused, .. } => Some(*paused),
+            State::Audio { paused, .. } => Some(*paused),
             #[cfg(feature = "video")]
-            Self::Video { paused, .. } => Some(*paused),
+            State::Video { paused, .. } => Some(*paused),
         }
     }
 
     pub fn is_muted(&self) -> Option<bool> {
-        match self {
-            Self::Idle { .. } => None,
-            Self::Loading { muted, .. } => Some(*muted),
-            Self::Error { .. } => None,
-            Self::Image { muted, .. } => Some(*muted),
-            Self::Svg { muted, .. } => Some(*muted),
-            Self::AnimatedImage { muted, .. } => Some(*muted),
+        match &self.state {
+            State::Idle => None,
+            State::Loading { muted, .. } => Some(*muted),
+            State::Error { .. } => None,
+            State::Image { muted, .. } => Some(*muted),
+            State::Svg { muted, .. } => Some(*muted),
+            State::AnimatedImage { muted, .. } => Some(*muted),
             #[cfg(feature = "audio")]
-            Self::Audio { sink, .. } => Some(sink.volume() == 0.0),
+            State::Audio { sink, .. } => Some(sink.volume() == 0.0),
             #[cfg(feature = "video")]
-            Self::Video { video, .. } => Some(video.muted()),
+            State::Video { video, .. } => Some(video.muted()),
         }
     }
 
     pub fn can_jump(&self) -> bool {
-        match self {
-            Self::Idle { .. } => false,
-            Self::Loading { .. } => false,
-            Self::Error { .. } => false,
-            Self::Image { .. } => false,
-            Self::Svg { .. } => false,
-            Self::AnimatedImage { .. } => false,
+        match &self.state {
+            State::Idle => false,
+            State::Loading { .. } => false,
+            State::Error { .. } => false,
+            State::Image { .. } => false,
+            State::Svg { .. } => false,
+            State::AnimatedImage { .. } => false,
             #[cfg(feature = "audio")]
-            Self::Audio { .. } => true,
+            State::Audio { .. } => true,
             #[cfg(feature = "video")]
-            Self::Video { .. } => true,
-        }
-    }
-
-    pub fn is_hovered(&self) -> bool {
-        match self {
-            Self::Idle { hovered } => *hovered,
-            Self::Loading { hovered, .. } => *hovered,
-            Self::Error { hovered, .. } => *hovered,
-            Self::Image { hovered, .. } => *hovered,
-            Self::Svg { hovered, .. } => *hovered,
-            Self::AnimatedImage { hovered, .. } => *hovered,
-            #[cfg(feature = "audio")]
-            Self::Audio { hovered, .. } => *hovered,
-            #[cfg(feature = "video")]
-            Self::Video { hovered, .. } => *hovered,
+            State::Video { .. } => true,
         }
     }
 
     pub fn tick(&mut self, elapsed: Duration) -> Option<Update> {
-        match self {
-            Self::Idle { .. } => None,
-            Self::Loading { .. } => None,
-            Self::Error { .. } => None,
-            Self::Image {
+        match &mut self.state {
+            State::Idle => None,
+            State::Loading { .. } => None,
+            State::Error { .. } => None,
+            State::Image {
                 position,
                 duration,
                 paused,
@@ -1122,7 +1087,7 @@ impl Player {
                     None
                 }
             }
-            Self::Svg {
+            State::Svg {
                 position,
                 duration,
                 paused,
@@ -1145,7 +1110,7 @@ impl Player {
                     None
                 }
             }
-            Self::AnimatedImage {
+            State::AnimatedImage {
                 position,
                 duration,
                 paused,
@@ -1169,7 +1134,7 @@ impl Player {
                 }
             }
             #[cfg(feature = "audio")]
-            Self::Audio {
+            State::Audio {
                 sink,
                 duration,
                 looping,
@@ -1222,7 +1187,7 @@ impl Player {
                 None
             }
             #[cfg(feature = "video")]
-            Self::Video { pipeline, duration, .. } => {
+            State::Video { pipeline, duration, .. } => {
                 // If the video is still being downloaded/written,
                 // then we want to get the latest total duration.
                 if let Some(clock_time) = pipeline.query_duration::<gstreamer::ClockTime>() {
@@ -1236,7 +1201,7 @@ impl Player {
 
     #[cfg(feature = "audio")]
     pub fn reload_audio(&mut self, playback: &Playback) {
-        if let Self::Audio {
+        if let State::Audio {
             media,
             stream: _,
             sink,
@@ -1244,7 +1209,6 @@ impl Player {
             paused,
             looping,
             dragging,
-            hovered,
             need_play_on_focus,
             finished: _,
             sample_buffer: _,
@@ -1255,15 +1219,15 @@ impl Player {
             selecting_visualizer,
             visualizer_time,
             visualizer_dt,
-        } = self
+        } = &self.state
         {
             let playback = playback.with_paused(*paused).with_muted(sink.volume() == 0.0);
             let position = sink.get_pos();
             let current_effect = visualizer_effect.clone();
             let current_overrides = visualizer_overrides.clone();
 
-            *self = match Self::load_audio(media.path(), &playback, position) {
-                Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => Self::Audio {
+            self.state = match Self::load_audio(media.path(), &playback, position) {
+                Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => State::Audio {
                     media: media.clone(),
                     stream,
                     sink,
@@ -1271,7 +1235,6 @@ impl Player {
                     paused: *paused,
                     looping: *looping,
                     dragging: *dragging,
-                    hovered: *hovered,
                     need_play_on_focus: *need_play_on_focus,
                     finished,
                     sample_buffer,
@@ -1283,10 +1246,9 @@ impl Player {
                     visualizer_time: *visualizer_time,
                     visualizer_dt: *visualizer_dt,
                 },
-                Err(e) => Self::Error {
+                Err(e) => State::Error {
                     media: media.clone(),
                     message: e.message(),
-                    hovered: false,
                 },
             };
         }
@@ -1298,8 +1260,8 @@ impl Player {
         let mini_top = viewport.width < 180.0;
         let edge_fade = (viewport.height * 0.12).clamp(6.0, 18.0) as u32;
 
-        match self {
-            Self::Idle { .. } | Self::Loading { .. } => Overlay {
+        match &self.state {
+            State::Idle | State::Loading { .. } => Overlay {
                 show,
                 compact_center,
                 mini_top,
@@ -1309,7 +1271,7 @@ impl Player {
                 bottom_controls: false,
                 timestamps: false,
             },
-            Self::Error { .. } => Overlay {
+            State::Error { .. } => Overlay {
                 show,
                 compact_center,
                 mini_top,
@@ -1319,7 +1281,7 @@ impl Player {
                 bottom_controls: false,
                 timestamps: false,
             },
-            Self::Image { .. } | Self::Svg { .. } | Self::AnimatedImage { .. } => Overlay {
+            State::Image { .. } | State::Svg { .. } | State::AnimatedImage { .. } => Overlay {
                 show,
                 compact_center,
                 mini_top,
@@ -1330,7 +1292,7 @@ impl Player {
                 timestamps: show && viewport.height > 60.0 && viewport.width > 150.0,
             },
             #[cfg(feature = "audio")]
-            Self::Audio { .. } => Overlay {
+            State::Audio { .. } => Overlay {
                 show,
                 compact_center,
                 mini_top,
@@ -1341,7 +1303,7 @@ impl Player {
                 timestamps: show && viewport.height > 60.0 && viewport.width > 150.0,
             },
             #[cfg(feature = "video")]
-            Self::Video { .. } => Overlay {
+            State::Video { .. } => Overlay {
                 show,
                 compact_center,
                 mini_top,
@@ -1364,8 +1326,20 @@ impl Player {
         #[cfg(not(feature = "audio"))]
         let _ = custom_visualizers;
 
-        match self {
-            Self::Idle { hovered } => match event {
+        match event {
+            Event::MouseEnter => {
+                self.hovered = true;
+                return None;
+            }
+            Event::MouseExit => {
+                self.hovered = false;
+                return None;
+            }
+            _ => {}
+        }
+
+        match &mut self.state {
+            State::Idle => match event {
                 Event::SetPause(_) => None,
                 Event::SetLoop(_) => None,
                 Event::SetMute(_) => None,
@@ -1383,21 +1357,13 @@ impl Player {
                 Event::Step { .. } => None,
                 Event::EndOfStream => None,
                 Event::NewFrame => None,
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => None,
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => None,
                 Event::WindowUnfocused => None,
             },
-            Self::Loading {
-                hovered,
+            State::Loading {
                 paused,
                 muted,
                 need_play_on_focus,
@@ -1411,14 +1377,6 @@ impl Player {
                 Event::SetMute(flag) => {
                     *muted = flag;
                     Some(Update::MuteChanged)
-                }
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
                 }
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
@@ -1438,7 +1396,7 @@ impl Player {
                 }
                 _ => None,
             },
-            Self::Error { hovered, .. } => match event {
+            State::Error { .. } => match event {
                 Event::SetPause(_) => None,
                 Event::SetLoop(_) => None,
                 Event::SetMute(_) => None,
@@ -1456,27 +1414,19 @@ impl Player {
                 Event::Step { .. } => None,
                 Event::EndOfStream => None,
                 Event::NewFrame => None,
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => None,
                 Event::WindowUnfocused => None,
             },
-            Self::Image {
+            State::Image {
                 position,
                 duration,
                 paused,
                 muted,
                 looping,
                 dragging,
-                hovered,
                 need_play_on_focus,
                 ..
             } => match event {
@@ -1519,14 +1469,7 @@ impl Player {
                 }
                 Event::EndOfStream => Some(Update::EndOfStream),
                 Event::NewFrame => None,
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => {
@@ -1544,14 +1487,13 @@ impl Player {
                     None
                 }
             },
-            Self::Svg {
+            State::Svg {
                 position,
                 duration,
                 paused,
                 muted,
                 looping,
                 dragging,
-                hovered,
                 need_play_on_focus,
                 ..
             } => match event {
@@ -1594,14 +1536,7 @@ impl Player {
                 }
                 Event::EndOfStream => Some(Update::EndOfStream),
                 Event::NewFrame => None,
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => {
@@ -1619,7 +1554,7 @@ impl Player {
                     None
                 }
             },
-            Self::AnimatedImage {
+            State::AnimatedImage {
                 frames,
                 position,
                 duration,
@@ -1627,7 +1562,6 @@ impl Player {
                 muted,
                 looping,
                 dragging,
-                hovered,
                 need_play_on_focus,
                 ..
             } => match event {
@@ -1690,14 +1624,7 @@ impl Player {
                 }
                 Event::EndOfStream => Some(Update::EndOfStream),
                 Event::NewFrame => None,
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => {
@@ -1716,13 +1643,12 @@ impl Player {
                 }
             },
             #[cfg(feature = "audio")]
-            Self::Audio {
+            State::Audio {
                 sink,
                 duration,
                 paused,
                 looping,
                 dragging,
-                hovered,
                 need_play_on_focus,
                 visualizer_effect,
                 visualizer_overrides,
@@ -1847,14 +1773,7 @@ impl Player {
                 }
                 Event::EndOfStream => (!*looping).then_some(Update::EndOfStream),
                 Event::NewFrame => None,
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => {
@@ -1875,14 +1794,13 @@ impl Player {
                 }
             },
             #[cfg(feature = "video")]
-            Self::Video {
+            State::Video {
                 video,
                 pipeline,
                 position,
                 duration,
                 paused,
                 dragging,
-                hovered,
                 need_play_on_focus,
                 ..
             } => match event {
@@ -1946,14 +1864,7 @@ impl Player {
                     }
                     None
                 }
-                Event::MouseEnter => {
-                    *hovered = true;
-                    None
-                }
-                Event::MouseExit => {
-                    *hovered = false;
-                    None
-                }
+                Event::MouseEnter | Event::MouseExit => None,
                 Event::Refresh => Some(Update::Refresh),
                 Event::Close => Some(Update::Close),
                 Event::WindowFocused => {
@@ -2056,9 +1967,9 @@ impl Player {
         vis_theme: Option<config::Theme>,
         custom_visualizers: &CustomVisualizers,
     ) -> Element {
-        match self {
-            Self::Idle { hovered } | Self::Loading { hovered, .. } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected);
+        match &self.state {
+            State::Idle | State::Loading { .. } => {
+                let overlay = self.overlay(viewport, obscured, self.hovered || selected);
 
                 let body = Container::new("")
                     .align_x(Alignment::Center)
@@ -2083,12 +1994,8 @@ impl Player {
 
                 Stack::new().push(body).push(top_controls).into()
             }
-            Self::Error {
-                media,
-                message,
-                hovered,
-            } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected);
+            State::Error { media, message } => {
+                let overlay = self.overlay(viewport, obscured, self.hovered || selected);
 
                 let body = Container::new(text(message))
                     .align_x(Alignment::Center)
@@ -2133,7 +2040,7 @@ impl Player {
 
                 Stack::new().push(body).push(top_controls).push(center_controls).into()
             }
-            Self::Image {
+            State::Image {
                 media,
                 handle,
                 position,
@@ -2142,10 +2049,9 @@ impl Player {
                 muted,
                 looping,
                 dragging,
-                hovered,
                 ..
             } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected || *dragging);
+                let overlay = self.overlay(viewport, obscured, self.hovered || selected || *dragging);
 
                 let body = Container::new(
                     Image::new(handle)
@@ -2180,7 +2086,7 @@ impl Player {
                     .push(bottom_controls)
                     .into()
             }
-            Self::Svg {
+            State::Svg {
                 media,
                 handle,
                 position,
@@ -2189,10 +2095,9 @@ impl Player {
                 muted,
                 looping,
                 dragging,
-                hovered,
                 ..
             } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected || *dragging);
+                let overlay = self.overlay(viewport, obscured, self.hovered || selected || *dragging);
 
                 let body = Container::new(
                     Svg::new(handle.clone())
@@ -2227,7 +2132,7 @@ impl Player {
                     .push(bottom_controls)
                     .into()
             }
-            Self::AnimatedImage {
+            State::AnimatedImage {
                 media,
                 frames,
                 position,
@@ -2236,10 +2141,9 @@ impl Player {
                 muted,
                 looping,
                 dragging,
-                hovered,
                 ..
             } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected || *dragging);
+                let overlay = self.overlay(viewport, obscured, self.hovered || selected || *dragging);
 
                 let body = {
                     let media = moving_picture(frames)
@@ -2278,14 +2182,13 @@ impl Player {
                     .into()
             }
             #[cfg(feature = "audio")]
-            Self::Audio {
+            State::Audio {
                 media,
                 sink,
                 duration,
                 paused,
                 looping,
                 dragging,
-                hovered,
                 spectrum,
                 visualizer_effect,
                 visualizer_overrides,
@@ -2297,7 +2200,7 @@ impl Player {
                 let overlay = self.overlay(
                     viewport,
                     obscured,
-                    *hovered || selected || *dragging || *selecting_visualizer,
+                    self.hovered || selected || *dragging || *selecting_visualizer,
                 );
 
                 let active_effects: Vec<&VisualizerEffect> = if !visualizer_overrides.is_empty() {
@@ -2551,17 +2454,16 @@ impl Player {
                     .into()
             }
             #[cfg(feature = "video")]
-            Self::Video {
+            State::Video {
                 media,
                 video,
                 position,
                 duration,
                 paused,
                 dragging,
-                hovered,
                 ..
             } => {
-                let overlay = self.overlay(viewport, obscured, *hovered || selected || *dragging);
+                let overlay = self.overlay(viewport, obscured, self.hovered || selected || *dragging);
 
                 let player = iced_video_player::VideoPlayer::new(video)
                     .width(Length::Fill)
