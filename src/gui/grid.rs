@@ -261,7 +261,7 @@ impl Grid {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.players.is_empty()
+        self.players.iter().all(Player::is_idle)
     }
 
     pub fn has_idle_players(&self) -> bool {
@@ -973,6 +973,9 @@ mod tests {
         let source = media::Source::new_path(StrictPath::from(dir.path()));
         let settings = Settings::default().with_source(source.clone());
         let mut grid = Grid::new_with_players(&settings, 5);
+        assert!(Grid::default().is_idle());
+        assert!(grid.is_idle());
+        assert!(grid.has_idle_players());
 
         let mut collection = media::Collection::default();
         collection.insert(
@@ -1008,6 +1011,8 @@ mod tests {
         }
 
         // 5 total slots preserved, but only the 2 active players are exposed as visible IDs.
+        assert!(!grid.is_idle());
+        assert!(grid.has_idle_players());
         assert_eq!(5, grid.total_players());
         assert_eq!(vec![player::Id(0), player::Id(1)], grid.player_ids());
 
