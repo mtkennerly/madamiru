@@ -815,24 +815,10 @@ impl Collection {
                             }
                             scans
                         } else if path.is_symlink() {
-                            log::debug!("Source is symlink: {path:?}");
-                            match path.interpreted() {
-                                Ok(target) => {
-                                    log::debug!("Found target from symlink: {target:?} <- {path:?}");
-                                    let mut target_source = Source::new_path(target);
-                                    target_source.set_recursive(recursive);
-                                    vec![Scan::Source {
-                                        source: target_source,
-                                        original_source: Some(original_source),
-                                        playlist,
-                                        context,
-                                    }]
-                                }
-                                Err(error) => {
-                                    log::error!("Failed to traverse symlink: {path:?} | {error:?}");
-                                    vec![]
-                                }
-                            }
+                            // Valid symlinks to files or directories are already handled above since
+                            // `is_file`/`is_dir` follow symlinks; anything reaching here is broken or unsupported.
+                            log::debug!("Source is broken or unsupported symlink: {path:?}");
+                            vec![]
                         } else {
                             log::debug!("Source is unknown path: {path:?}");
                             vec![]
@@ -2000,5 +1986,37 @@ mod tests {
             context: RefreshContext::Automatic,
         };
         assert_eq!(glob.key(), prune.source_key());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scanning_broken_and_cyclic_symlinks_terminates_while_valid_symlinks_work() {
+        let dir = tempfile::tempdir().unwrap();
+        write_gif(&dir, "real.gif");
+        write_gif(&dir, "nested/inside.gif");
+
+        let broken = dir.path().join("broken.gif");
+        std::os::unix::fs::symlink(dir.path().join("missing.gif"), &broken).unwrap();
+        assert!(scan_source(Source::new_path(StrictPath::from(broken.as_path()))).is_empty());
+
+        let cycle_a = dir.path().join("cycle_a");
+        let cycle_b = dir.path().join("cycle_b");
+        std::os::unix::fs::symlink(&cycle_b, &cycle_a).unwrap();
+        std::os::unix::fs::symlink(&cycle_a, &cycle_b).unwrap();
+        assert!(scan_source(Source::new_path(StrictPath::from(cycle_a.as_path()))).is_empty());
+
+        let file_link = dir.path().join("file_link.gif");
+        std::os::unix::fs::symlink(dir.path().join("real.gif"), &file_link).unwrap();
+        assert_eq!(
+            1,
+            drain_scans(scan_source(Source::new_path(StrictPath::from(file_link.as_path())))).len()
+        );
+
+        let dir_link = dir.path().join("dir_link");
+        std::os::unix::fs::symlink(dir.path().join("nested"), &dir_link).unwrap();
+        assert_eq!(
+            1,
+            drain_scans(scan_source(Source::new_path(StrictPath::from(dir_link.as_path())))).len()
+        );
     }
 }
