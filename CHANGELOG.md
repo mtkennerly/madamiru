@@ -23,6 +23,7 @@
   * Setting minimum animation loops to 0 in settings no longer reverts to the previous value when closing the modal.
   * On Windows, RivaTuner Statistics Server (RTSS) no longer hooks into Madamiru to show its overlay by default.
   * On Windows, a console window no longer briefly flashes when the application starts.
+  * On Windows, Madamiru can now find GStreamer via its environment variable or default installation folders even when it is not on `PATH`.
   * Closing the app within 1 second of editing a setting could discard the unsaved change.
   * CLI: Passing a relative path to `--config` (or an invalid `RUST_LOG` value) crashed on startup.
   * Deleting a source row while its browse dialog was open crashed when confirming the selection.

@@ -249,7 +249,14 @@ fn main() {
         *CONFIG_DIR.lock().unwrap() = Some(config_dir.clone());
     }
 
+    // Environment mutations must run before any background threads are spawned (including the logger's flusher).
     prepare_winit();
+    let gstreamer_logs = if args.as_ref().is_ok_and(|x| x.sub.is_none()) {
+        prelude::prepare_gstreamer()
+    } else {
+        Vec::new()
+    };
+
     let logger = prepare_logging();
     #[allow(clippy::useless_asref)]
     prepare_panic_hook(logger.as_ref().map(|x| x.clone()).ok());
@@ -264,6 +271,9 @@ fn main() {
     #[cfg(target_os = "windows")]
     for msg in detach_errors {
         log::error!("{msg}");
+    }
+    for (level, msg) in gstreamer_logs {
+        log::log!(level, "{msg}");
     }
 
     let args = match args {

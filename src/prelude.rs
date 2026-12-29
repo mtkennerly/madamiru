@@ -146,31 +146,255 @@ pub enum Change {
 }
 
 #[cfg(feature = "video")]
-pub fn video_available() -> bool {
-    use std::sync::OnceLock;
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+static VIDEO_AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-    *AVAILABLE.get_or_init(|| {
-        #[cfg(all(windows, target_env = "msvc"))]
-        {
-            use windows::{
-                Win32::{Foundation::FreeLibrary, System::LibraryLoader::LoadLibraryW},
-                core::HSTRING,
+#[cfg(any(all(feature = "video", windows, target_env = "msvc"), test))]
+mod gstreamer_fallback {
+    use std::{
+        ffi::{OsStr, OsString},
+        path::{Path, PathBuf},
+    };
+
+    #[cfg(all(feature = "video", windows, target_env = "msvc", target_arch = "x86"))]
+    pub const ROOT_ENV_VARS: &[&str] = &["GSTREAMER_1_0_ROOT_MSVC_X86", "GSTREAMER_1_0_ROOT_X86"];
+    #[cfg(all(feature = "video", windows, target_env = "msvc", target_arch = "aarch64"))]
+    pub const ROOT_ENV_VARS: &[&str] = &["GSTREAMER_1_0_ROOT_MSVC_ARM64", "GSTREAMER_1_0_ROOT_ARM64"];
+    #[cfg(all(
+        feature = "video",
+        windows,
+        target_env = "msvc",
+        not(any(target_arch = "x86", target_arch = "aarch64"))
+    ))]
+    pub const ROOT_ENV_VARS: &[&str] = &["GSTREAMER_1_0_ROOT_MSVC_X86_64", "GSTREAMER_1_0_ROOT_X86_64"];
+
+    #[cfg(all(feature = "video", windows, target_env = "msvc", target_arch = "x86"))]
+    pub const MSVC_ARCH_SUBDIR: &str = "msvc_x86";
+    #[cfg(all(feature = "video", windows, target_env = "msvc", target_arch = "aarch64"))]
+    pub const MSVC_ARCH_SUBDIR: &str = "msvc_arm64";
+    #[cfg(all(
+        feature = "video",
+        windows,
+        target_env = "msvc",
+        not(any(target_arch = "x86", target_arch = "aarch64"))
+    ))]
+    pub const MSVC_ARCH_SUBDIR: &str = "msvc_x86_64";
+
+    fn normalize_dir_key(path: &Path) -> String {
+        path.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase()
+    }
+
+    fn push_unique_absolute(out: &mut Vec<PathBuf>, seen: &mut Vec<String>, candidate: PathBuf) {
+        if !candidate.is_absolute() {
+            return;
+        }
+        let key = normalize_dir_key(&candidate);
+        if key.is_empty() || seen.contains(&key) {
+            return;
+        }
+        seen.push(key);
+        out.push(candidate);
+    }
+
+    /// Collect candidate GStreamer `bin` directories in priority order:
+    /// 1. Architecture-matched `GSTREAMER_1_0_ROOT_*` environment variables
+    /// 2. Per-user Inno Setup default (`%LOCALAPPDATA%\Programs\gstreamer`)
+    /// 3. System-wide Inno Setup default (`%ProgramFiles%\gstreamer`)
+    ///
+    /// Legacy root paths like `C:\gstreamer` are intentionally excluded unless referenced by
+    /// `GSTREAMER_1_0_ROOT_*`, since standard users can create top-level directories under `C:\`.
+    pub fn collect_candidate_bin_dirs(
+        root_env_values: &[Option<OsString>],
+        local_app_data: Option<&OsStr>,
+        program_files: Option<&OsStr>,
+        arch_subdir: &str,
+    ) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+
+        for value in root_env_values.iter().flatten() {
+            let trimmed = value.to_string_lossy().trim().to_owned();
+            if trimmed.is_empty() {
+                continue;
+            }
+            push_unique_absolute(&mut out, &mut seen, PathBuf::from(trimmed).join("bin"));
+        }
+
+        if let Some(base) = local_app_data.filter(|x| !x.is_empty()) {
+            let root = PathBuf::from(base).join("Programs").join("gstreamer");
+            push_unique_absolute(&mut out, &mut seen, root.join("1.0").join(arch_subdir).join("bin"));
+            push_unique_absolute(&mut out, &mut seen, root.join("bin"));
+        }
+
+        if let Some(base) = program_files.filter(|x| !x.is_empty()) {
+            let root = PathBuf::from(base).join("gstreamer");
+            push_unique_absolute(&mut out, &mut seen, root.join("1.0").join(arch_subdir).join("bin"));
+            push_unique_absolute(&mut out, &mut seen, root.join("bin"));
+        }
+
+        out
+    }
+
+    pub fn has_required_dlls(dir: &Path, dlls: &[&str]) -> bool {
+        dlls.iter().all(|dll| dir.join(dll).is_file())
+    }
+
+    pub fn path_contains_dir(path_env: Option<&OsStr>, dir: &Path) -> bool {
+        let Some(path_env) = path_env else {
+            return false;
+        };
+        let target = normalize_dir_key(dir);
+        path_env
+            .to_string_lossy()
+            .split(';')
+            .map(|entry| entry.trim().trim_matches('"'))
+            .filter(|entry| !entry.is_empty())
+            .any(|entry| normalize_dir_key(Path::new(entry)) == target)
+    }
+
+    pub fn append_to_windows_path(existing: Option<&OsStr>, dir: &Path) -> Option<OsString> {
+        if dir.as_os_str().to_string_lossy().contains(';') {
+            return None;
+        }
+
+        let Some(existing) = existing.filter(|x| !x.is_empty()) else {
+            return Some(dir.as_os_str().to_os_string());
+        };
+
+        let mut updated = existing.to_os_string();
+        if !existing.to_string_lossy().ends_with(';') {
+            updated.push(";");
+        }
+        updated.push(dir.as_os_str());
+        Some(updated)
+    }
+}
+
+#[cfg(all(feature = "video", windows, target_env = "msvc"))]
+fn try_load_gstreamer_dlls() -> Result<(), (&'static str, windows::core::Error)> {
+    use windows::{
+        Win32::{Foundation::FreeLibrary, System::LibraryLoader::LoadLibraryW},
+        core::HSTRING,
+    };
+
+    for dll in env!("MADAMIRU_DELAYLOAD_DLLS").split(',') {
+        let wide = HSTRING::from(dll);
+        match unsafe { LoadLibraryW(&wide) } {
+            Ok(handle) => {
+                let _ = unsafe { FreeLibrary(handle) };
+            }
+            Err(e) => return Err((dll, e)),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "video", windows, target_env = "msvc"))]
+fn restore_path(original: Option<&std::ffi::OsStr>) {
+    // SAFETY: `prepare_gstreamer` runs on the main thread before any background threads are spawned.
+    unsafe {
+        match original {
+            Some(value) => std::env::set_var("PATH", value),
+            None => std::env::remove_var("PATH"),
+        }
+    }
+}
+
+/// Probe for GStreamer DLLs and, on Windows, fall back to trusted GStreamer install directories
+/// if they are not already on `PATH`.
+///
+/// Must be called on the main thread before any background threads are spawned, because it may
+/// append a fallback directory to the process `PATH` environment variable. Returns log messages
+/// to emit once logging is initialized.
+pub fn prepare_gstreamer() -> Vec<(log::Level, String)> {
+    #[cfg(all(feature = "video", windows, target_env = "msvc"))]
+    {
+        let mut logs = Vec::new();
+        VIDEO_AVAILABLE.get_or_init(|| {
+            let (initial_dll, initial_err) = match try_load_gstreamer_dlls() {
+                Ok(()) => return true,
+                Err(err) => err,
             };
 
-            for dll in env!("MADAMIRU_DELAYLOAD_DLLS").split(',') {
-                let dll = HSTRING::from(dll);
-                match unsafe { LoadLibraryW(&dll) } {
-                    Ok(handle) => {
-                        let _ = unsafe { FreeLibrary(handle) };
+            let dlls: Vec<&str> = env!("MADAMIRU_DELAYLOAD_DLLS").split(',').collect();
+            let root_env_values: Vec<Option<std::ffi::OsString>> =
+                gstreamer_fallback::ROOT_ENV_VARS.iter().map(std::env::var_os).collect();
+            let local_app_data = std::env::var_os("LOCALAPPDATA");
+            let program_files = std::env::var_os("ProgramFiles");
+            let candidates = gstreamer_fallback::collect_candidate_bin_dirs(
+                &root_env_values,
+                local_app_data.as_deref(),
+                program_files.as_deref(),
+                gstreamer_fallback::MSVC_ARCH_SUBDIR,
+            );
+
+            let original_path = std::env::var_os("PATH");
+            for dir in candidates {
+                if gstreamer_fallback::path_contains_dir(original_path.as_deref(), &dir) {
+                    continue;
+                }
+                if !gstreamer_fallback::has_required_dlls(&dir, &dlls) {
+                    continue;
+                }
+                let Some(updated_path) = gstreamer_fallback::append_to_windows_path(original_path.as_deref(), &dir)
+                else {
+                    continue;
+                };
+
+                // SAFETY: `prepare_gstreamer` runs on the main thread before any background threads are spawned.
+                unsafe {
+                    std::env::set_var("PATH", &updated_path);
+                }
+
+                match try_load_gstreamer_dlls() {
+                    Ok(()) => {
+                        logs.push((
+                            log::Level::Info,
+                            format!("Found GStreamer outside PATH: {}", dir.display()),
+                        ));
+                        return true;
                     }
-                    Err(e) => {
-                        log::warn!("GStreamer unavailable (failed to load {dll}): {e}");
-                        return false;
+                    Err((dll, e)) => {
+                        logs.push((
+                            log::Level::Warn,
+                            format!(
+                                "GStreamer fallback directory '{}' failed to load {dll}: {e}",
+                                dir.display()
+                            ),
+                        ));
+                        restore_path(original_path.as_deref());
                     }
                 }
             }
-            true
+
+            logs.push((
+                log::Level::Warn,
+                format!("GStreamer unavailable (failed to load {initial_dll}): {initial_err}"),
+            ));
+            false
+        });
+        logs
+    }
+
+    #[cfg(not(all(feature = "video", windows, target_env = "msvc")))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(feature = "video")]
+pub fn video_available() -> bool {
+    *VIDEO_AVAILABLE.get_or_init(|| {
+        #[cfg(all(windows, target_env = "msvc"))]
+        {
+            match try_load_gstreamer_dlls() {
+                Ok(()) => true,
+                Err((dll, e)) => {
+                    log::warn!("GStreamer unavailable (failed to load {dll}): {e}");
+                    false
+                }
+            }
         }
 
         #[cfg(not(all(windows, target_env = "msvc")))]
@@ -302,5 +526,119 @@ mod tests {
         let resolved = resolve_config_dir(std::path::Path::new("./my-config"));
         let expected = StrictPath::cwd().unwrap().joined("my-config");
         assert_eq!(expected.interpret(), resolved.interpret());
+    }
+
+    #[test]
+    fn gstreamer_fallback_collects_candidates_in_priority_order_and_deduplicates() {
+        use std::ffi::OsString;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let env_root = tmp.path().join("custom-gst");
+        let local_app_data = tmp.path().join("LocalAppData");
+        let program_files = tmp.path().join("ProgramFiles");
+
+        // Second env var points to the same dir as the per-user fallback with a trailing separator.
+        let duplicate_env_root = format!(
+            "{}{}",
+            local_app_data.join("Programs").join("gstreamer").display(),
+            std::path::MAIN_SEPARATOR
+        );
+
+        let candidates = gstreamer_fallback::collect_candidate_bin_dirs(
+            &[
+                Some(OsString::from("   ")),
+                Some(OsString::from("relative/gstreamer")),
+                Some(env_root.as_os_str().to_os_string()),
+                Some(OsString::from(duplicate_env_root)),
+                None,
+            ],
+            Some(local_app_data.as_os_str()),
+            Some(program_files.as_os_str()),
+            "msvc_x86_64",
+        );
+
+        assert_eq!(
+            candidates,
+            vec![
+                env_root.join("bin"),
+                local_app_data.join("Programs").join("gstreamer").join("bin"),
+                local_app_data
+                    .join("Programs")
+                    .join("gstreamer")
+                    .join("1.0")
+                    .join("msvc_x86_64")
+                    .join("bin"),
+                program_files
+                    .join("gstreamer")
+                    .join("1.0")
+                    .join("msvc_x86_64")
+                    .join("bin"),
+                program_files.join("gstreamer").join("bin"),
+            ]
+        );
+    }
+
+    #[test]
+    fn gstreamer_fallback_checks_required_dll_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dlls = ["gstreamer-1.0-0.dll", "glib-2.0-0.dll"];
+
+        assert!(!gstreamer_fallback::has_required_dlls(tmp.path(), &dlls));
+
+        std::fs::write(tmp.path().join("gstreamer-1.0-0.dll"), b"").unwrap();
+        // A directory with the DLL's name should not count as a file.
+        std::fs::create_dir(tmp.path().join("glib-2.0-0.dll")).unwrap();
+        assert!(!gstreamer_fallback::has_required_dlls(tmp.path(), &dlls));
+
+        std::fs::remove_dir(tmp.path().join("glib-2.0-0.dll")).unwrap();
+        std::fs::write(tmp.path().join("glib-2.0-0.dll"), b"").unwrap();
+        assert!(gstreamer_fallback::has_required_dlls(tmp.path(), &dlls));
+    }
+
+    #[test]
+    fn gstreamer_fallback_path_helpers_handle_quotes_casing_and_separators() {
+        use std::{
+            ffi::{OsStr, OsString},
+            path::Path,
+        };
+
+        let path_env = OsStr::new(r#"C:\Windows\System32;"C:\Users\Test\AppData\Local\Programs\gstreamer\bin\";"#);
+        assert!(gstreamer_fallback::path_contains_dir(
+            Some(path_env),
+            Path::new(r"c:\users\test\appdata\local\programs\gstreamer\bin")
+        ));
+        assert!(!gstreamer_fallback::path_contains_dir(
+            Some(path_env),
+            Path::new(r"C:\Program Files\gstreamer\bin")
+        ));
+        assert!(!gstreamer_fallback::path_contains_dir(
+            None,
+            Path::new(r"C:\Program Files\gstreamer\bin")
+        ));
+
+        let dir = Path::new(r"C:\Program Files\gstreamer\bin");
+        assert_eq!(
+            gstreamer_fallback::append_to_windows_path(None, dir),
+            Some(OsString::from(r"C:\Program Files\gstreamer\bin"))
+        );
+        assert_eq!(
+            gstreamer_fallback::append_to_windows_path(Some(OsStr::new("")), dir),
+            Some(OsString::from(r"C:\Program Files\gstreamer\bin"))
+        );
+        assert_eq!(
+            gstreamer_fallback::append_to_windows_path(Some(OsStr::new(r"C:\Windows\System32")), dir),
+            Some(OsString::from(r"C:\Windows\System32;C:\Program Files\gstreamer\bin"))
+        );
+        assert_eq!(
+            gstreamer_fallback::append_to_windows_path(Some(OsStr::new(r"C:\Windows\System32;")), dir),
+            Some(OsString::from(r"C:\Windows\System32;C:\Program Files\gstreamer\bin"))
+        );
+        assert_eq!(
+            gstreamer_fallback::append_to_windows_path(
+                Some(OsStr::new(r"C:\Windows\System32")),
+                Path::new(r"C:\bad;dir\bin")
+            ),
+            None
+        );
     }
 }
