@@ -8,6 +8,7 @@ use unic_langid::LanguageIdentifier;
 
 use crate::prelude::Error;
 
+const APP: &str = "app";
 const VERSION: &str = "version";
 
 /// Display language.
@@ -438,6 +439,12 @@ pub mod action {
 
     pub fn exit_app() -> String {
         translate("action-exit-app")
+    }
+
+    pub fn get_app(app: &str) -> String {
+        let mut args = FluentArgs::new();
+        args.set(APP, app);
+        translate_args("action-get-app", &args)
     }
 
     pub fn include_subfolders() -> String {

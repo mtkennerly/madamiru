@@ -200,6 +200,7 @@ impl iced::widget::overlay::menu::Catalog for Theme {
 pub enum Button {
     #[default]
     Primary,
+    Secondary,
     Negative,
     Bare,
     Icon,
@@ -220,6 +221,7 @@ impl button::Catalog for Theme {
         let active = button::Style {
             background: match class {
                 Button::Primary => Some(self.positive.into()),
+                Button::Secondary => Some(self.field.into()),
                 Button::Negative => Some(self.negative.into()),
                 Button::Bare | Button::Icon | Button::OverlayIcon | Button::IconToggle { open: false, .. } => None,
                 Button::IconToggle { open: true, .. } => Some(self.field.alpha(0.6).into()),
@@ -235,7 +237,7 @@ impl button::Catalog for Theme {
             text_color: match class {
                 Button::IconToggle { active: true, .. } => self.accent,
                 Button::OverlayIcon => self.overlay_text,
-                Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text,
+                Button::Secondary | Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text,
                 _ => self.text_button,
             },
             shadow: Shadow {
@@ -250,6 +252,7 @@ impl button::Catalog for Theme {
             button::Status::Hovered => button::Style {
                 background: match class {
                     Button::Primary => Some(self.positive.alpha(0.8).into()),
+                    Button::Secondary => Some(self.field.alpha(0.8).into()),
                     Button::Negative => Some(self.negative.alpha(0.8).into()),
                     Button::OverlayIcon => Some(self.overlay_text.alpha(0.2).into()),
                     Button::Bare | Button::Icon | Button::IconToggle { open: false, .. } => {
@@ -261,7 +264,9 @@ impl button::Catalog for Theme {
                 text_color: match class {
                     Button::IconToggle { active: true, .. } => self.accent.alpha(0.9),
                     Button::OverlayIcon => self.overlay_text.alpha(0.9),
-                    Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => self.text.alpha(0.9),
+                    Button::Secondary | Button::Bare | Button::Icon | Button::IconToggle { active: false, .. } => {
+                        self.text.alpha(0.9)
+                    }
                     _ => self.text_button.alpha(0.9),
                 },
                 shadow: Shadow {

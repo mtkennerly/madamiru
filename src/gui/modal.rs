@@ -33,6 +33,7 @@ use crate::{
 };
 
 const RELEASE_URL: &str = "https://github.com/mtkennerly/madamiru/releases";
+const GSTREAMER_DOWNLOAD_URL: &str = "https://gstreamer.freedesktop.org/download";
 static SCROLLABLE: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
 
 pub fn scroll_down() -> Task<Message> {
@@ -180,10 +181,12 @@ pub enum Update {
     Task(Task<Message>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalVariant {
     Info,
     Confirm,
     Editor,
+    GetApp { app: &'static str, url: &'static str },
 }
 
 #[derive(Debug, Clone)]
@@ -261,6 +264,16 @@ impl Modal {
 
     pub fn variant(&self) -> ModalVariant {
         match self {
+            Self::Error {
+                variant: Error::VideosDisabled,
+            } => ModalVariant::GetApp {
+                app: "GStreamer",
+                url: GSTREAMER_DOWNLOAD_URL,
+            },
+            Self::Errors { errors } if errors.contains(&Error::VideosDisabled) => ModalVariant::GetApp {
+                app: "GStreamer",
+                url: GSTREAMER_DOWNLOAD_URL,
+            },
             Self::Error { .. } | Self::Errors { .. } | Self::GridMedia { .. } => ModalVariant::Info,
             Self::GridSettings { .. }
             | Self::AppUpdate { .. }
@@ -1041,18 +1054,20 @@ impl Modal {
     }
 
     pub fn controls(&self) -> Element {
-        let positive_button = button::primary(match self.variant() {
-            ModalVariant::Info => lang::action::close(),
-            ModalVariant::Confirm => lang::action::confirm(),
-            ModalVariant::Editor => lang::action::close(),
-        })
-        .on_press_maybe(self.message());
-
-        let negative_button = button::negative(lang::action::cancel()).on_press(Message::CloseModal);
-
         let row = match self.variant() {
-            ModalVariant::Info | ModalVariant::Editor => Row::new().push(positive_button),
-            ModalVariant::Confirm => Row::new().push(positive_button).push(negative_button),
+            ModalVariant::Info | ModalVariant::Editor => {
+                Row::new().push(button::primary(lang::action::close()).on_press_maybe(self.message()))
+            }
+            ModalVariant::Confirm => Row::new()
+                .push(button::primary(lang::action::confirm()).on_press_maybe(self.message()))
+                .push(button::negative(lang::action::cancel()).on_press(Message::CloseModal)),
+            ModalVariant::GetApp { app, url } => Row::new()
+                .push(
+                    button::primary(lang::action::get_app(app))
+                        .on_press(Message::OpenUrl(url.to_string()))
+                        .tooltip(url.to_string()),
+                )
+                .push(button::secondary(lang::action::close()).on_press_maybe(self.message())),
         };
 
         row.spacing(16).padding([0, 20]).into()
@@ -1331,7 +1346,7 @@ impl Modal {
                 );
 
                 match self.variant() {
-                    ModalVariant::Info | ModalVariant::Confirm | ModalVariant::Editor => {
+                    ModalVariant::Info | ModalVariant::Confirm | ModalVariant::Editor | ModalVariant::GetApp { .. } => {
                         area = area.on_press(Message::CloseModal);
                     }
                 }
@@ -1681,5 +1696,42 @@ mod tests {
                 prev_body_height = layout.max_body_height;
             }
         }
+    }
+
+    #[test]
+    fn videos_disabled_error_modals_use_get_app_variant() {
+        let expected = ModalVariant::GetApp {
+            app: "GStreamer",
+            url: GSTREAMER_DOWNLOAD_URL,
+        };
+        assert_eq!(
+            expected,
+            Modal::Error {
+                variant: Error::VideosDisabled
+            }
+            .variant()
+        );
+        assert_eq!(
+            ModalVariant::Info,
+            Modal::Error {
+                variant: Error::NoMediaFound
+            }
+            .variant()
+        );
+        assert_eq!(
+            expected,
+            Modal::Errors {
+                errors: vec![Error::NoMediaFound, Error::VideosDisabled]
+            }
+            .variant()
+        );
+        assert_eq!(
+            ModalVariant::Info,
+            Modal::Errors {
+                errors: vec![Error::NoMediaFound]
+            }
+            .variant()
+        );
+        assert_eq!(ModalVariant::Editor, Modal::Settings.variant());
     }
 }

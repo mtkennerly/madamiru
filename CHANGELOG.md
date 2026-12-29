@@ -16,6 +16,7 @@
     To use the CLI, run `Madamiru.app/Contents/MacOS/Madamiru` (or symlink it into your `PATH`).
   * When the config file is invalid, the application now asks whether to initialize default settings or exit.
     Previously, it would automatically reset to default.
+  * When GStreamer is unavailable, the error dialog now includes a button to open the GStreamer download page.
   * Player hover overlays now use top/bottom edge gradients and a compact center pill
     instead of dimming the entire media area.
 * Fixed:

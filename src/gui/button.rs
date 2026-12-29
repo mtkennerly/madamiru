@@ -132,6 +132,20 @@ pub fn primary<'a>(content: String) -> CustomButton<'a> {
     }
 }
 
+pub fn secondary<'a>(content: String) -> CustomButton<'a> {
+    CustomButton {
+        content: text(content).align_x(alignment::Horizontal::Center).into(),
+        on_press: None,
+        enabled: true,
+        class: style::Button::Secondary,
+        padding: Some([5, 28].into()),
+        width: None,
+        tooltip: None,
+        tooltip_position: tooltip::Position::Top,
+        obscured: false,
+    }
+}
+
 pub fn negative<'a>(content: String) -> CustomButton<'a> {
     CustomButton {
         content: text(content).align_x(alignment::Horizontal::Center).into(),
