@@ -1,4 +1,4 @@
-## Unreleased
+## v0.8.0 (2026-12-29)
 
 * Added:
   * You can now disable audio, video, and/or images per source in a playlist.

@@ -103,10 +103,14 @@ $defs:
         default: true
   Theme:
     description: Visual theme.
-    type: string
-    enum:
-      - light
-      - dark
+    oneOf:
+      - type: string
+        enum:
+          - light
+          - dark
+      - description: "Follow the system's light/dark setting."
+        type: string
+        const: system
   View:
     type: object
     properties:

@@ -96,10 +96,16 @@ $defs:
           path:
             type: object
             properties:
+              enabled:
+                type: boolean
+              filter:
+                $ref: "#/$defs/SourceFilter"
               order:
                 $ref: "#/$defs/SourceOrder"
               path:
                 $ref: "#/$defs/FilePath"
+              recursive:
+                type: boolean
             required:
               - path
         additionalProperties: false
@@ -110,6 +116,10 @@ $defs:
           glob:
             type: object
             properties:
+              enabled:
+                type: boolean
+              filter:
+                $ref: "#/$defs/SourceFilter"
               order:
                 $ref: "#/$defs/SourceOrder"
               pattern:
@@ -119,6 +129,18 @@ $defs:
         additionalProperties: false
         required:
           - glob
+  SourceFilter:
+    type: object
+    properties:
+      audio:
+        type: boolean
+        default: true
+      image:
+        type: boolean
+        default: true
+      video:
+        type: boolean
+        default: true
   SourceOrder:
     type: string
     enum:
@@ -159,10 +181,14 @@ $defs:
       - vertical
   Theme:
     description: Visual theme.
-    type: string
-    enum:
-      - light
-      - dark
+    oneOf:
+      - type: string
+        enum:
+          - light
+          - dark
+      - description: "Follow the system's light/dark setting."
+        type: string
+        const: system
   VisualizerEffect:
     description: An individual audio visualizer effect.
     oneOf:

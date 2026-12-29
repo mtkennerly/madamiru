@@ -26,6 +26,13 @@ Options:
       --order <ORDER>
           Playback order for any sources specified [default: random] [possible values: random,
           sequential]
+      --media <TYPE>
+          Media types to include for any sources specified. Defaults to all supported types. Can be
+          repeated or comma-separated [possible values: audio, video, image]
+      --recursive
+          Include subfolders for any path sources specified
+      --players <COUNT>
+          Number of players to open when not loading a playlist
   -h, --help
           Print help
   -V, --version

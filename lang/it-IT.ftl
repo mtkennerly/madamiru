@@ -16,6 +16,8 @@ thing-media = Media
 thing-media-padding = Spaziatura media
 thing-minimum-animation-loops = Minimum animation loops
 thing-mode = Mode
+# Playback order for a media source (random or sequential).
+thing-order = Order
 thing-orientation = Orientamento
 # Path to a file/folder on the system.
 thing-path = Percorso
@@ -25,6 +27,7 @@ thing-settings = Impostazioni
 thing-sources = Sorgenti
 # Visual theme for the application.
 thing-theme = Tema
+thing-video = Video
 thing-visualizer = Visualizer
 thing-visualizer-chladni-plate = Chladni plate
 thing-visualizer-chromagram-astrolabe = Chromagram astrolabe
@@ -44,6 +47,9 @@ action-confirm-when-discarding-unsaved-playlist = Chiedi conferma prima di scart
 action-crop = Ritaglia
 action-desynchronize = Desincronizza
 action-exit-app = Esci dall'applicazione
+# This opens a download page.
+action-get-app = Get { $app }
+action-include-subfolders = Include subfolders
 action-jump-position = Salta a una posizione casuale
 action-mute = Disattiva audio
 action-open-file = Apri file
@@ -85,6 +91,9 @@ state-light = Chiaro
 state-off = Off
 state-random = Random
 state-sequential = Sequential
+# This refers to a computer system,
+# such as in the context of matching the system's light/dark theme.
+state-system = System
 state-vertical = Verticale
 tell-config-is-invalid = Il file di configurazione non è valido.
 tell-player-will-loop = Il lettore riprodurrà a ciclo continuo

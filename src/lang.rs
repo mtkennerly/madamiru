@@ -85,10 +85,10 @@ impl Language {
             Self::English => 100,
             Self::French => 1,
             Self::German => 1,
-            Self::Italian => 79,
-            Self::Polish => 73,
-            Self::PortugueseBrazilian => 73,
-            Self::Spanish => 73,
+            Self::Italian => 76,
+            Self::Polish => 71,
+            Self::PortugueseBrazilian => 71,
+            Self::Spanish => 71,
         }
     }
 }
