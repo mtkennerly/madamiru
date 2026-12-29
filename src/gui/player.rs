@@ -735,11 +735,13 @@ impl Player {
             }
             #[cfg(feature = "video")]
             Ok(PreparedMedia::Video(mut video)) => {
-                video.set_paused(paused);
-                video.set_muted(muted);
+                // Set volume before unmuting (and before unpausing) to avoid GStreamer's unmute race
+                // and a brief burst at default volume.
                 if !muted {
                     video.set_volume(effective_playback.volume as f64);
                 }
+                video.set_muted(muted);
+                video.set_paused(paused);
 
                 State::Video {
                     media,
