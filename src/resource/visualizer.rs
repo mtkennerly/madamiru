@@ -73,6 +73,7 @@ impl Metadata {
 #[derive(Clone, Debug)]
 struct CustomVisualizer {
     metadata: Metadata,
+    #[cfg_attr(not(feature = "audio"), allow(unused))]
     source: Arc<str>,
 }
 
@@ -152,6 +153,7 @@ impl CustomVisualizers {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    #[cfg(feature = "audio")]
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -171,6 +173,7 @@ impl CustomVisualizers {
         }
     }
 
+    #[cfg(feature = "audio")]
     pub fn get(&self, id: &str) -> Option<Arc<str>> {
         self.entries.get(id).map(|entry| entry.source.clone())
     }

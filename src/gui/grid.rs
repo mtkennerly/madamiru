@@ -306,6 +306,7 @@ impl Grid {
                     }
                     player::Update::Refresh => {}
                     player::Update::Close => {}
+                    #[cfg(feature = "audio")]
                     player::Update::VisualizerOverrideCleared => {}
                 }
             }
@@ -675,6 +676,7 @@ impl Grid {
                             self.players.retain(|player| !player.is_idle());
                             Some(Update::PlayerClosed)
                         }
+                        #[cfg(feature = "audio")]
                         player::Update::VisualizerOverrideCleared => {
                             let picked = playback.visualizer.reconcile_effect(
                                 &playback.visualizer.mode,

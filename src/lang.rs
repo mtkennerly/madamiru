@@ -495,6 +495,7 @@ pub mod action {
         translate("action-reload-custom-visualizers")
     }
 
+    #[cfg(feature = "audio")]
     pub fn reset() -> String {
         translate("action-reset")
     }

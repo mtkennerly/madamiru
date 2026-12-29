@@ -227,6 +227,7 @@ impl Visualizer {
     }
 
     /// Picks a visualizer effect for a player or track based on the resolved mode.
+    #[cfg(feature = "audio")]
     pub fn pick_effect(&self, mode: &VisualizerMode, custom: &CustomVisualizers) -> Option<VisualizerEffect> {
         match mode {
             VisualizerMode::Off => None,

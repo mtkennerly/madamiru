@@ -4,9 +4,11 @@ mod image;
 
 use std::{sync::Arc, time::Duration};
 
+#[cfg(feature = "audio")]
+use iced::widget::{Scrollable, rule};
 use iced::{
     Alignment, Length, alignment, padding,
-    widget::{Image, Responsive, Scrollable, Svg, mouse_area, rule, space},
+    widget::{Image, Responsive, Svg, mouse_area, space},
 };
 use iced_moving_picture::{self as moving_picture, moving_picture};
 
@@ -20,7 +22,7 @@ use crate::{
         grid,
         icon::Icon,
         style,
-        widget::{Column, Container, DropDown, Element, Row, Stack, checkbox, text},
+        widget::{Column, Container, Element, Row, Stack, text},
     },
     lang,
     media::Media,
@@ -32,6 +34,9 @@ use crate::{
         visualizer::CustomVisualizers,
     },
 };
+
+#[cfg(feature = "audio")]
+use crate::gui::widget::{DropDown, checkbox};
 
 const IMAGE_STEP: Duration = Duration::from_secs(2);
 #[cfg(feature = "audio")]
@@ -295,6 +300,7 @@ pub enum Update {
     EndOfStream,
     Refresh,
     Close,
+    #[cfg(feature = "audio")]
     VisualizerOverrideCleared,
 }
 
@@ -307,6 +313,7 @@ impl Update {
 
 #[derive(Default, Clone, Copy)]
 struct Overlay {
+    #[cfg_attr(not(feature = "audio"), allow(unused))]
     show: bool,
     compact_center: bool,
     mini_top: bool,
@@ -1940,6 +1947,16 @@ impl Player {
         vis_theme: Option<config::Theme>,
         custom_visualizers: &CustomVisualizers,
     ) -> Element {
+        #[cfg(not(feature = "audio"))]
+        let _ = (
+            orientation,
+            orientation_limit,
+            spacing,
+            theme,
+            vis_theme,
+            custom_visualizers,
+        );
+
         match &self.state {
             State::Idle | State::Loading { .. } => {
                 let overlay = self.overlay(viewport, obscured, self.hovered || selected);

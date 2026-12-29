@@ -14,6 +14,7 @@ pub enum Icon {
     File,
     FileOpen,
     FolderOpen,
+    #[cfg(feature = "audio")]
     Gradient,
     Image,
     Link,
@@ -57,6 +58,7 @@ impl Icon {
             Self::File => '\u{e24d}',
             Self::FileOpen => '\u{eaf3}',
             Self::FolderOpen => '\u{E2C8}',
+            #[cfg(feature = "audio")]
             Self::Gradient => '\u{e3e9}',
             Self::Image => '\u{e3f4}',
             Self::Link => '\u{e157}',
