@@ -244,6 +244,10 @@ impl Source {
     }
 
     pub fn set_kind(&mut self, kind: SourceKind) {
+        if self.kind() == kind {
+            return;
+        }
+
         let raw = self.raw().to_string();
         let enabled = self.enabled();
         let order = self.order();
@@ -1860,6 +1864,10 @@ mod tests {
         assert_eq!(2, recursive_found.len());
         assert!(recursive_found.contains(&StrictPath::from(top.as_path()).normalized()));
         assert!(recursive_found.contains(&StrictPath::from(nested.as_path()).normalized()));
+
+        // Re-selecting Path keeps the recursive flag intact.
+        recursive.set_kind(SourceKind::Path);
+        assert!(recursive.recursive());
 
         // fill_placeholders preserves recursive flag.
         let mut placeholder_source = Source::new_path(StrictPath::new(format!("{}/foo", placeholder::PLAYLIST)));
