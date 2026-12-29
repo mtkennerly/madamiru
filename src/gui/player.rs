@@ -516,6 +516,8 @@ pub enum Category {
 pub struct Player {
     state: State,
     hovered: bool,
+    #[cfg(feature = "audio")]
+    visualizer_overrides: Vec<VisualizerEffect>,
 }
 
 #[derive(Default)]
@@ -528,7 +530,6 @@ enum State {
         paused: bool,
         muted: bool,
         need_play_on_focus: bool,
-        visualizer_overrides: Vec<VisualizerEffect>,
     },
     Error {
         media: Media,
@@ -584,7 +585,6 @@ enum State {
         spectrum: audio::fft::Spectrum,
         fft_engine: Arc<std::sync::Mutex<audio::fft::FftEngine>>,
         visualizer_effect: Option<VisualizerEffect>,
-        visualizer_overrides: Vec<VisualizerEffect>,
         selecting_visualizer: bool,
         visualizer_time: f32,
         visualizer_dt: f32,
@@ -611,9 +611,10 @@ impl Player {
                 paused: playback.paused,
                 muted: playback.muted,
                 need_play_on_focus: false,
-                visualizer_overrides: Vec::new(),
             },
             hovered: false,
+            #[cfg(feature = "audio")]
+            visualizer_overrides: Vec::new(),
         }
     }
 
@@ -627,7 +628,6 @@ impl Player {
     pub fn start_loading(&mut self, media: Media, load_id: LoadId, playback: &Playback) {
         let muted = self.is_muted().unwrap_or(playback.muted);
         let paused = playback.paused;
-        let visualizer_overrides = self.current_visualizer_overrides();
 
         self.state = State::Loading {
             media,
@@ -635,7 +635,6 @@ impl Player {
             paused,
             muted,
             need_play_on_focus: false,
-            visualizer_overrides,
         };
     }
 
@@ -653,15 +652,11 @@ impl Player {
             paused,
             muted,
             need_play_on_focus,
-            visualizer_overrides,
             ..
         } = std::mem::take(&mut self.state)
         else {
             return Ok(());
         };
-
-        #[cfg(not(feature = "audio"))]
-        let _ = visualizer_overrides;
 
         let effective_playback = playback.with_paused(paused).with_muted(muted);
 
@@ -727,7 +722,6 @@ impl Player {
                             spectrum,
                             fft_engine,
                             visualizer_effect,
-                            visualizer_overrides,
                             selecting_visualizer: false,
                             visualizer_time: 0.0,
                             visualizer_dt: 0.0,
@@ -893,34 +887,12 @@ impl Player {
         let _ = next;
     }
 
-    fn current_visualizer_overrides(&self) -> Vec<VisualizerEffect> {
-        match &self.state {
-            State::Loading {
-                visualizer_overrides, ..
-            } => visualizer_overrides.clone(),
-            #[cfg(feature = "audio")]
-            State::Audio {
-                visualizer_overrides, ..
-            } => visualizer_overrides.clone(),
-            _ => Vec::new(),
-        }
-    }
-
     pub fn prune_visualizer_overrides(&mut self, custom_visualizers: &CustomVisualizers) {
-        match &mut self.state {
-            State::Loading {
-                visualizer_overrides, ..
-            } => {
-                visualizer_overrides.retain(|effect| custom_visualizers.is_available(effect));
-            }
-            #[cfg(feature = "audio")]
-            State::Audio {
-                visualizer_overrides, ..
-            } => {
-                visualizer_overrides.retain(|effect| custom_visualizers.is_available(effect));
-            }
-            _ => {}
-        }
+        #[cfg(feature = "audio")]
+        self.visualizer_overrides
+            .retain(|effect| custom_visualizers.is_available(effect));
+        #[cfg(not(feature = "audio"))]
+        let _ = custom_visualizers;
     }
 
     pub fn go_idle(&mut self) {
@@ -1215,7 +1187,6 @@ impl Player {
             spectrum: _,
             fft_engine: _,
             visualizer_effect,
-            visualizer_overrides,
             selecting_visualizer,
             visualizer_time,
             visualizer_dt,
@@ -1224,7 +1195,6 @@ impl Player {
             let playback = playback.with_paused(*paused).with_muted(sink.volume() == 0.0);
             let position = sink.get_pos();
             let current_effect = visualizer_effect.clone();
-            let current_overrides = visualizer_overrides.clone();
 
             self.state = match Self::load_audio(media.path(), &playback, position) {
                 Ok((stream, sink, duration, finished, sample_buffer, spectrum, fft_engine)) => State::Audio {
@@ -1241,7 +1211,6 @@ impl Player {
                     spectrum,
                     fft_engine,
                     visualizer_effect: current_effect,
-                    visualizer_overrides: current_overrides,
                     selecting_visualizer: *selecting_visualizer,
                     visualizer_time: *visualizer_time,
                     visualizer_dt: *visualizer_dt,
@@ -1651,148 +1620,150 @@ impl Player {
                 dragging,
                 need_play_on_focus,
                 visualizer_effect,
-                visualizer_overrides,
                 selecting_visualizer,
                 ..
-            } => match event {
-                Event::SetPause(flag) => {
-                    *paused = flag;
-                    if flag {
-                        sink.pause();
-                    } else {
-                        sink.play();
-                    }
-                    Some(Update::PauseChanged(flag))
-                }
-                Event::SetLoop(flag) => {
-                    *looping = flag;
-                    None
-                }
-                Event::SetMute(flag) => {
-                    if flag {
-                        sink.set_volume(0.0);
-                    } else {
-                        sink.set_volume(playback.volume);
-                    }
-                    Some(Update::MuteChanged)
-                }
-                Event::SetVolume(volume) => {
-                    if !playback.muted {
-                        sink.set_volume(volume);
-                    }
-                    None
-                }
-                Event::SetVisualizerOverride(next) => match next {
-                    None => {
-                        if let Some(first) = visualizer_overrides.first().cloned() {
-                            *visualizer_effect = Some(first);
+            } => {
+                let visualizer_overrides = &mut self.visualizer_overrides;
+                match event {
+                    Event::SetPause(flag) => {
+                        *paused = flag;
+                        if flag {
+                            sink.pause();
+                        } else {
+                            sink.play();
                         }
-                        visualizer_overrides.clear();
-                        Some(Update::VisualizerOverrideCleared)
+                        Some(Update::PauseChanged(flag))
                     }
-                    Some(target) => {
-                        if let Some(pos) = visualizer_overrides.iter().position(|e| e == &target) {
-                            let removed = visualizer_overrides.remove(pos);
-                            if visualizer_overrides.is_empty() {
-                                *visualizer_effect = Some(removed);
-                                Some(Update::VisualizerOverrideCleared)
+                    Event::SetLoop(flag) => {
+                        *looping = flag;
+                        None
+                    }
+                    Event::SetMute(flag) => {
+                        if flag {
+                            sink.set_volume(0.0);
+                        } else {
+                            sink.set_volume(playback.volume);
+                        }
+                        Some(Update::MuteChanged)
+                    }
+                    Event::SetVolume(volume) => {
+                        if !playback.muted {
+                            sink.set_volume(volume);
+                        }
+                        None
+                    }
+                    Event::SetVisualizerOverride(next) => match next {
+                        None => {
+                            if let Some(first) = visualizer_overrides.first().cloned() {
+                                *visualizer_effect = Some(first);
+                            }
+                            visualizer_overrides.clear();
+                            Some(Update::VisualizerOverrideCleared)
+                        }
+                        Some(target) => {
+                            if let Some(pos) = visualizer_overrides.iter().position(|e| e == &target) {
+                                let removed = visualizer_overrides.remove(pos);
+                                if visualizer_overrides.is_empty() {
+                                    *visualizer_effect = Some(removed);
+                                    Some(Update::VisualizerOverrideCleared)
+                                } else {
+                                    None
+                                }
                             } else {
+                                visualizer_overrides.push(target);
                                 None
                             }
-                        } else {
-                            visualizer_overrides.push(target);
-                            None
                         }
-                    }
-                },
-                Event::AddRandomVisualizerOverride => {
-                    use rand::RngExt;
+                    },
+                    Event::AddRandomVisualizerOverride => {
+                        use rand::RngExt;
 
-                    if visualizer_overrides.is_empty()
-                        && let Some(current) = visualizer_effect.clone()
-                    {
-                        visualizer_overrides.push(current);
-                    }
-
-                    let mut candidates: Vec<_> = custom_visualizers
-                        .all_effects()
-                        .into_iter()
-                        .filter(|e| !visualizer_overrides.contains(e))
-                        .collect();
-
-                    if !candidates.is_empty() {
-                        let idx = rand::rng().random_range(0..candidates.len());
-                        visualizer_overrides.push(candidates.swap_remove(idx));
-                    }
-                    None
-                }
-                Event::RemoveRandomVisualizerOverride => {
-                    use rand::RngExt;
-
-                    if !visualizer_overrides.is_empty() {
-                        let idx = rand::rng().random_range(0..visualizer_overrides.len());
-                        let removed = visualizer_overrides.remove(idx);
-                        if visualizer_overrides.is_empty() {
-                            *visualizer_effect = Some(removed);
-                            return Some(Update::VisualizerOverrideCleared);
+                        if visualizer_overrides.is_empty()
+                            && let Some(current) = visualizer_effect.clone()
+                        {
+                            visualizer_overrides.push(current);
                         }
+
+                        let mut candidates: Vec<_> = custom_visualizers
+                            .all_effects()
+                            .into_iter()
+                            .filter(|e| !visualizer_overrides.contains(e))
+                            .collect();
+
+                        if !candidates.is_empty() {
+                            let idx = rand::rng().random_range(0..candidates.len());
+                            visualizer_overrides.push(candidates.swap_remove(idx));
+                        }
+                        None
                     }
-                    None
-                }
-                Event::MoveVisualizerOverride(index, direction) => {
-                    visualizer_overrides.swap(index, direction.shift(index));
-                    None
-                }
-                Event::ShowVisualizerMenu(show) => {
-                    *selecting_visualizer = show.unwrap_or(!*selecting_visualizer);
-                    None
-                }
-                Event::Seek(offset) => {
-                    *dragging = true;
-                    let _ = sink.try_seek(offset);
-                    Update::relative_position_changed(offset, *duration)
-                }
-                Event::SeekRelative(offset) | Event::SeekRandomRelative(offset) => {
-                    let _ = sink.try_seek(Duration::from_secs_f64(duration.as_secs_f64() * offset));
-                    None
-                }
-                Event::SeekStop => {
-                    *dragging = false;
-                    None
-                }
-                Event::SeekRandom => {
-                    use rand::RngExt;
-                    let position = Duration::from_secs_f64(rand::rng().random_range(0.0..duration.as_secs_f64()));
-                    let _ = sink.try_seek(position);
-                    Update::relative_position_changed(position, *duration)
-                }
-                Event::Step(step) => {
-                    let position = step.compute(sink.get_pos(), *duration, AUDIO_STEP);
-                    let _ = sink.try_seek(position);
-                    Some(Update::Step(step))
-                }
-                Event::EndOfStream => (!*looping).then_some(Update::EndOfStream),
-                Event::NewFrame => None,
-                Event::MouseEnter | Event::MouseExit => None,
-                Event::Refresh => Some(Update::Refresh),
-                Event::Close => Some(Update::Close),
-                Event::WindowFocused => {
-                    if *need_play_on_focus {
-                        *paused = false;
-                        sink.play();
-                        *need_play_on_focus = false;
+                    Event::RemoveRandomVisualizerOverride => {
+                        use rand::RngExt;
+
+                        if !visualizer_overrides.is_empty() {
+                            let idx = rand::rng().random_range(0..visualizer_overrides.len());
+                            let removed = visualizer_overrides.remove(idx);
+                            if visualizer_overrides.is_empty() {
+                                *visualizer_effect = Some(removed);
+                                return Some(Update::VisualizerOverrideCleared);
+                            }
+                        }
+                        None
                     }
-                    None
-                }
-                Event::WindowUnfocused => {
-                    if playback.pause_on_unfocus {
-                        *paused = true;
-                        sink.pause();
-                        *need_play_on_focus = true;
+                    Event::MoveVisualizerOverride(index, direction) => {
+                        visualizer_overrides.swap(index, direction.shift(index));
+                        None
                     }
-                    None
+                    Event::ShowVisualizerMenu(show) => {
+                        *selecting_visualizer = show.unwrap_or(!*selecting_visualizer);
+                        None
+                    }
+                    Event::Seek(offset) => {
+                        *dragging = true;
+                        let _ = sink.try_seek(offset);
+                        Update::relative_position_changed(offset, *duration)
+                    }
+                    Event::SeekRelative(offset) | Event::SeekRandomRelative(offset) => {
+                        let _ = sink.try_seek(Duration::from_secs_f64(duration.as_secs_f64() * offset));
+                        None
+                    }
+                    Event::SeekStop => {
+                        *dragging = false;
+                        None
+                    }
+                    Event::SeekRandom => {
+                        use rand::RngExt;
+                        let position = Duration::from_secs_f64(rand::rng().random_range(0.0..duration.as_secs_f64()));
+                        let _ = sink.try_seek(position);
+                        Update::relative_position_changed(position, *duration)
+                    }
+                    Event::Step(step) => {
+                        let position = step.compute(sink.get_pos(), *duration, AUDIO_STEP);
+                        let _ = sink.try_seek(position);
+                        Some(Update::Step(step))
+                    }
+                    Event::EndOfStream => (!*looping).then_some(Update::EndOfStream),
+                    Event::NewFrame => None,
+                    Event::MouseEnter | Event::MouseExit => None,
+                    Event::Refresh => Some(Update::Refresh),
+                    Event::Close => Some(Update::Close),
+                    Event::WindowFocused => {
+                        if *need_play_on_focus {
+                            *paused = false;
+                            sink.play();
+                            *need_play_on_focus = false;
+                        }
+                        None
+                    }
+                    Event::WindowUnfocused => {
+                        if playback.pause_on_unfocus {
+                            *paused = true;
+                            sink.pause();
+                            *need_play_on_focus = true;
+                        }
+                        None
+                    }
                 }
-            },
+            }
             #[cfg(feature = "video")]
             State::Video {
                 video,
@@ -2191,12 +2162,12 @@ impl Player {
                 dragging,
                 spectrum,
                 visualizer_effect,
-                visualizer_overrides,
                 selecting_visualizer,
                 visualizer_time,
                 visualizer_dt,
                 ..
             } => {
+                let visualizer_overrides = &self.visualizer_overrides;
                 let overlay = self.overlay(
                     viewport,
                     obscured,
@@ -2510,5 +2481,136 @@ impl Player {
                     .into()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_svg_media(name: &str) -> Media {
+        Media::Svg {
+            path: StrictPath::new(name),
+        }
+    }
+
+    fn sample_svg_prepared() -> PreparedMedia {
+        PreparedMedia::Svg(iced::widget::svg::Handle::from_memory(
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec(),
+        ))
+    }
+
+    #[cfg(feature = "audio")]
+    #[test]
+    fn visualizer_overrides_survive_media_and_state_transitions() {
+        let playback = Playback::default();
+        let custom_visualizers = CustomVisualizers::default();
+        let expected = vec![VisualizerEffect::WavePool, VisualizerEffect::LiquidMarbling];
+
+        let mut player = Player {
+            visualizer_overrides: expected.clone(),
+            ..Player::default()
+        };
+
+        let media = sample_svg_media("01.svg");
+        let load_id = next_load_id();
+        player.start_loading(media.clone(), load_id, &playback);
+        assert_eq!(expected, player.visualizer_overrides);
+
+        assert!(
+            player
+                .finish_loading(media, Ok(sample_svg_prepared()), &playback, &custom_visualizers)
+                .is_ok()
+        );
+        assert_eq!(Category::Image, player.category());
+        assert_eq!(expected, player.visualizer_overrides);
+
+        let err_media = sample_svg_media("02.svg");
+        player.start_loading(err_media.clone(), next_load_id(), &playback);
+        assert!(
+            player
+                .finish_loading(err_media, Err("failed".to_string()), &playback, &custom_visualizers)
+                .is_err()
+        );
+        assert!(player.is_error());
+        assert_eq!(expected, player.visualizer_overrides);
+
+        player.go_idle();
+        assert!(player.is_idle());
+        assert_eq!(expected, player.visualizer_overrides);
+
+        player.start_loading(sample_svg_media("03.svg"), next_load_id(), &playback);
+        assert_eq!(expected, player.visualizer_overrides);
+    }
+
+    #[cfg(feature = "audio")]
+    #[test]
+    fn prune_visualizer_overrides_works_in_non_audio_states() {
+        let playback = Playback::default();
+        let custom_visualizers = CustomVisualizers::default();
+
+        let mut player = Player {
+            visualizer_overrides: vec![
+                VisualizerEffect::WavePool,
+                VisualizerEffect::Custom("missing.wgsl".to_string()),
+            ],
+            ..Player::default()
+        };
+
+        let media = sample_svg_media("01.svg");
+        player.start_loading(media.clone(), next_load_id(), &playback);
+        assert!(
+            player
+                .finish_loading(media, Ok(sample_svg_prepared()), &playback, &custom_visualizers)
+                .is_ok()
+        );
+        assert_eq!(Category::Image, player.category());
+
+        player.prune_visualizer_overrides(&custom_visualizers);
+        assert_eq!(vec![VisualizerEffect::WavePool], player.visualizer_overrides);
+    }
+
+    #[test]
+    fn hover_state_survives_transitions_and_updates_on_mouse_events() {
+        let playback = Playback::default();
+        let custom_visualizers = CustomVisualizers::default();
+        let mut player = Player::default();
+
+        assert!(!player.hovered);
+        assert!(
+            player
+                .update(Event::MouseEnter, &playback, &custom_visualizers)
+                .is_none()
+        );
+        assert!(player.hovered);
+
+        let media = sample_svg_media("01.svg");
+        player.start_loading(media.clone(), next_load_id(), &playback);
+        assert!(player.hovered);
+        assert!(
+            player
+                .finish_loading(media, Ok(sample_svg_prepared()), &playback, &custom_visualizers)
+                .is_ok()
+        );
+        assert!(player.hovered);
+
+        let err_media = sample_svg_media("02.svg");
+        player.start_loading(err_media.clone(), next_load_id(), &playback);
+        assert!(
+            player
+                .finish_loading(err_media, Err("failed".to_string()), &playback, &custom_visualizers)
+                .is_err()
+        );
+        assert!(player.hovered);
+
+        player.go_idle();
+        assert!(player.hovered);
+
+        assert!(
+            player
+                .update(Event::MouseExit, &playback, &custom_visualizers)
+                .is_none()
+        );
+        assert!(!player.hovered);
     }
 }

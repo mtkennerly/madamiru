@@ -30,6 +30,7 @@
   * Deleting a source row while its browse dialog was open crashed when confirming the selection.
   * Improved spacing within menus.
   * Modals now resize more smoothly and don't touch the window edges.
+  * Audio visualizer overrides set on a player were forgotten when switching through non-audio media (e.g., audio to video and back to audio).
 
 ## v0.7.0 (2026-12-04)
 
